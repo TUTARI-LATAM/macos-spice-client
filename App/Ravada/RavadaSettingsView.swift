@@ -8,65 +8,92 @@ struct RavadaSettingsView: View {
     @State private var confirmingRemoval = false
 
     var body: some View {
-        Form {
-            Section("Saved Portals") {
-                if let error = store.errorMessage {
-                    Text(error).foregroundStyle(.red)
-                }
-                Picker("Portal", selection: Binding(
-                    get: { editorID },
-                    set: { id in
-                        guard let id else { newProfile(); return }
-                        do { try store.select(id); loadSelected() }
-                        catch { saveError = error.localizedDescription }
+        VStack(spacing: 0) {
+            Form {
+                Section("Saved Portals") {
+                    if let error = store.errorMessage {
+                        Text(error).foregroundStyle(.red)
                     }
-                )) {
-                    Text("New Portal").tag(nil as UUID?)
-                    ForEach(store.profiles) { profile in
-                        Text(profile.isFavorite ? "★ \(profile.name)" : profile.name)
-                            .tag(Optional(profile.id))
+                    Picker("Portal", selection: Binding(
+                        get: { editorID },
+                        set: { id in
+                            guard let id else { newProfile(); return }
+                            do { try store.select(id); loadSelected() }
+                            catch { saveError = error.localizedDescription }
+                        }
+                    )) {
+                        Text("New Portal").tag(nil as UUID?)
+                        ForEach(store.profiles) { profile in
+                            Text(profile.isFavorite ? "★ \(profile.name)" : profile.name)
+                                .tag(Optional(profile.id))
+                        }
                     }
+                    .accessibilityIdentifier("ravadaSavedPortalPicker")
+                    Button("New Portal") { newProfile() }
+                        .disabled(!store.canModify || store.profiles.count >= RavadaPortalStore.maxProfiles)
+                        .accessibilityIdentifier("newRavadaPortal")
                 }
-                .accessibilityIdentifier("ravadaSavedPortalPicker")
-                Button("New Portal") { newProfile() }
-                    .disabled(!store.canModify || store.profiles.count >= RavadaPortalStore.maxProfiles)
-                    .accessibilityIdentifier("newRavadaPortal")
-            }
-            Section("Portal Details") {
-                TextField("Name", text: $draft.name, prompt: Text("Work desktops"))
-                    .accessibilityLabel("Portal Name")
-                    .accessibilityIdentifier("ravadaPortalNameField")
-                TextField("Portal URL", text: $draft.address, prompt: Text("https://vdi.example.com/"))
-                    .textContentType(.URL)
-                    .accessibilityLabel("Portal URL")
-                    .accessibilityIdentifier("ravadaPortalURLField")
-                if !draft.address.isEmpty, !validAddress {
-                    Text("Enter an HTTPS address without credentials, a query, or a fragment.")
-                        .font(.caption).foregroundStyle(.red)
-                }
-                Toggle("Favorite portal", isOn: $draft.isFavorite)
-                    .accessibilityIdentifier("ravadaPortalFavorite")
-                Text("Favorites appear on the welcome screen. Changes apply when you save or open the portal.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .disabled(!store.canModify)
-            Section("Session Preferences") {
-                RavadaPortalPreferencesView(preferences: $draft.preferences)
-                Text("Applies to new VDI sessions from this portal. General settings and running sessions are unchanged.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .disabled(!store.canModify)
-            Section {
-                if let saveError { Text(saveError).foregroundStyle(.red) }
-                HStack {
-                    Button("Save Portal") { _ = saveProfile() }
-                        .disabled(!canSave)
-                        .accessibilityIdentifier("saveRavadaPortal")
-                    Button("Open Ravada Portal…") {
-                        if let profile = saveProfile() { MainWindowController.shared.showPortal(profileID: profile.id) }
+                Section("Portal Details") {
+                    TextField("Name", text: $draft.name, prompt: Text("Work desktops"))
+                        .accessibilityLabel("Portal Name")
+                        .accessibilityIdentifier("ravadaPortalNameField")
+                    TextField("Portal URL", text: $draft.address, prompt: Text("https://vdi.example.com/"))
+                        .textContentType(.URL)
+                        .accessibilityLabel("Portal URL")
+                        .accessibilityIdentifier("ravadaPortalURLField")
+                    if !draft.address.isEmpty, !validAddress {
+                        Text("Enter an HTTPS address without credentials, a query, or a fragment.")
+                            .font(.caption).foregroundStyle(.red)
                     }
+                    Toggle("Favorite portal", isOn: $draft.isFavorite)
+                        .accessibilityIdentifier("ravadaPortalFavorite")
+                    Text("Favorites appear on the welcome screen. Changes apply when you save or open the portal.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .disabled(!store.canModify)
+                Section("Session Preferences") {
+                    RavadaPortalPreferencesView(preferences: $draft.preferences)
+                    Text("Applies to new VDI sessions from this portal. General settings and running sessions are unchanged.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .disabled(!store.canModify)
+                Section {
+                    Text("Each saved portal has its own browser login. Clear Portal Login removes only that profile’s browser data; it does not shut down a running desktop.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
+            actionBar
+        }
+        .onAppear { loadSelected() }
+        .confirmationDialog("Remove this saved portal and its browser login?", isPresented: $confirmingRemoval) {
+            Button("Remove Portal", role: .destructive) {
+                guard let editorID else { return }
+                do {
+                    if let removed = try store.remove(editorID) { MainWindowController.shared.removed(removed) }
+                    loadSelected()
+                } catch { saveError = error.localizedDescription }
+            }
+        } message: {
+            Text("Other saved portals and running VDI sessions are unchanged.")
+        }
+    }
+
+    /// Save, open and destructive account actions stay outside the scrolling form so
+    /// they remain reachable in the default connections window without scrolling.
+    private var actionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let saveError { Text(saveError).foregroundStyle(.red) }
+            HStack {
+                Button("Save Portal") { _ = saveProfile() }
                     .disabled(!canSave)
+                    .accessibilityIdentifier("saveRavadaPortal")
+                Button("Open Ravada Portal…") {
+                    if let profile = saveProfile() { MainWindowController.shared.showPortal(profileID: profile.id) }
                 }
+                .disabled(!canSave)
+                Spacer()
                 if editorID != nil {
                     Button("Remove Saved Portal…", role: .destructive) { confirmingRemoval = true }
                         .disabled(!store.canModify)
@@ -80,25 +107,11 @@ struct RavadaSettingsView: View {
                     }
                     .disabled(!store.canModify)
                 }
-                Text("Each saved portal has its own browser login. Clear Portal Login removes only that profile’s browser data; it does not shut down a running desktop.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
-        .padding()
-        .frame(minHeight: 620)
-        .onAppear { loadSelected() }
-        .confirmationDialog("Remove this saved portal and its browser login?", isPresented: $confirmingRemoval) {
-            Button("Remove Portal", role: .destructive) {
-                guard let editorID else { return }
-                do {
-                    if let removed = try store.remove(editorID) { MainWindowController.shared.removed(removed) }
-                    loadSelected()
-                } catch { saveError = error.localizedDescription }
-            }
-        } message: {
-            Text("Other saved portals and running VDI sessions are unchanged.")
-        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.bar)
     }
 
     private var validAddress: Bool {
