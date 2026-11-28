@@ -339,13 +339,17 @@ final class RemoteDisplayView: NSView {
         }
         let command = event.modifierFlags.contains(.command)
         let policy = DisplayKeyEquivalentPolicy(sendsCommandToGuest: sendsCommandToGuest)
-        // AppKit normally offers Command chords to the main menu before the key window, but
-        // the display must never type one of the app's own shortcuts (Settings ⌘,, Open
-        // Connection File ⌘O, Virtual Machines ⌘0, full screen ⌃⌘F, secure attention
-        // ⌃⌥⌘⌫, Help ⇧⌘?) into the guest. Ask the live menu rather than keeping a
-        // character allow-list in sync by hand (A01).
-        let menuHandled = command && policy.sendsCommandToGuest
-            && NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+        // In an active app this view runs before the main menu sees the chord (that is why
+        // pre-A01 code swallowed every app shortcut here). Reserved chords and Help go back to
+        // AppKit untouched: the Help shortcut is consumed by `ClientHelpShortcut`'s local
+        // event monitor, and `false` keeps that contract (AGENTS.md §13). For every other
+        // Command chord ask the live menu rather than keeping a character allow-list in sync
+        // by hand (A01).
+        if policy.defersToAppKitBeforeMenu(command: command, keyCode: event.keyCode,
+                                           charactersIgnoringModifiers: event.charactersIgnoringModifiers) {
+            return super.performKeyEquivalent(with: event)
+        }
+        let menuHandled = command && NSApp.mainMenu?.performKeyEquivalent(with: event) == true
         switch policy.route(command: command, keyCode: event.keyCode,
                             charactersIgnoringModifiers: event.charactersIgnoringModifiers,
                             menuHandled: menuHandled) {

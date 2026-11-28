@@ -5,8 +5,8 @@ import Testing
 @testable import SpiceClient
 
 /// Regression coverage for A01: the guest display must not turn the app's own menu
-/// shortcuts into guest keystrokes, and the menu must actually declare the documented
-/// chords for a real key press.
+/// shortcuts into guest keystrokes, while reserved chords and Help keep their pre-existing
+/// AppKit contract.
 @MainActor
 struct DisplayKeyEquivalentTests {
     // MARK: Policy
@@ -19,7 +19,6 @@ struct DisplayKeyEquivalentTests {
             ("0", UInt16(kVK_ANSI_0)),              // Virtual Machines…
             ("f", UInt16(kVK_ANSI_F)),              // Toggle Full Screen (with ⌃)
             ("\u{7F}", UInt16(kVK_Delete)),         // Send Ctrl+Alt+Del (with ⌃⌥)
-            ("?", UInt16(kVK_ANSI_Slash)),          // Help (with ⇧)
         ]
         for (characters, keyCode) in chords {
             #expect(policy.route(command: true, keyCode: keyCode,
@@ -34,7 +33,7 @@ struct DisplayKeyEquivalentTests {
             #expect(policy.route(command: true, keyCode: keyCode,
                                  charactersIgnoringModifiers: characters, menuHandled: false) == .guest)
         }
-        // A chord only reserved while the menu resolves it is guest input otherwise.
+        // A declared chord that the live menu did not perform stays guest input.
         #expect(policy.route(command: true, keyCode: UInt16(kVK_ANSI_O),
                              charactersIgnoringModifiers: "o", menuHandled: false) == .guest)
     }
@@ -58,6 +57,32 @@ struct DisplayKeyEquivalentTests {
         let disabled = DisplayKeyEquivalentPolicy(sendsCommandToGuest: false)
         #expect(disabled.route(command: true, keyCode: UInt16(kVK_ANSI_C),
                                charactersIgnoringModifiers: "c", menuHandled: false) == .appKit)
+    }
+
+    /// Mirrors `ClientHelpTests.helpShortcutStaysLocalWhileOtherCommandKeysCanReachGuest`:
+    /// the view must return the Help chord to AppKit without probing/performing the Help
+    /// menu item, even though the app declares it. `ClientHelpShortcut`'s local event
+    /// monitor owns that shortcut (AGENTS.md §13).
+    @Test func helpShortcutIsNeverProbedInTheMenu() {
+        let policy = DisplayKeyEquivalentPolicy(sendsCommandToGuest: true)
+        let helpKeyCode = UInt16(kVK_ANSI_Slash)
+        #expect(policy.defersToAppKitBeforeMenu(command: true, keyCode: helpKeyCode,
+                                                charactersIgnoringModifiers: "?"))
+        #expect(policy.route(command: true, keyCode: helpKeyCode,
+                             charactersIgnoringModifiers: "?", menuHandled: true) == .appKit)
+
+        // Declared, non-reserved app chords are probed — that is the A01 fix.
+        #expect(!policy.defersToAppKitBeforeMenu(command: true, keyCode: UInt16(kVK_ANSI_O),
+                                                 charactersIgnoringModifiers: "o"))
+        #expect(!policy.defersToAppKitBeforeMenu(command: true, keyCode: UInt16(kVK_Delete),
+                                                 charactersIgnoringModifiers: "\u{7F}"))
+        // Ctrl/Option chords are never probed; they are guest input.
+        #expect(!policy.defersToAppKitBeforeMenu(command: false, keyCode: UInt16(kVK_ANSI_R),
+                                                 charactersIgnoringModifiers: "r"))
+        // Disabling Command forwarding also defers to AppKit before any probe.
+        let disabled = DisplayKeyEquivalentPolicy(sendsCommandToGuest: false)
+        #expect(disabled.defersToAppKitBeforeMenu(command: true, keyCode: UInt16(kVK_ANSI_O),
+                                                  charactersIgnoringModifiers: "o"))
     }
 
     // MARK: App menu declaration
