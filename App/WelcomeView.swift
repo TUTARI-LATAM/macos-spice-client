@@ -81,7 +81,7 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Send ⌘C, ⌘V and ⌘X as Ctrl+C, Ctrl+V and Ctrl+X", isOn: $settings.mapCommandEditingToControl)
-                Text("Off by default. Lets you copy and paste in Windows and Linux guests with the Mac shortcuts; every other ⌘ shortcut is still sent as the Windows key. Needs “Send ⌘ to the guest as the Windows key”.")
+                Text("Off by default. Lets you copy and paste in Windows and Linux guests with the Mac shortcuts; every other ⌘ shortcut is still sent as the Windows key. Needs “Send ⌘ to the guest as the Windows key”. Applies to new sessions.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -106,7 +106,7 @@ struct SettingsView: View {
             }
             Section("Clipboard") {
                 Toggle("Share the clipboard with virtual machines", isOn: $settings.shareClipboard)
-                Text("Off by default. When on, text and images you copy are shared both ways, and the virtual machine can read your Mac clipboard while its window is active — including what you copied before connecting. Needs spice-vdagent in the guest. You can also enable it for one session from the Clipboard item in its toolbar.")
+                Text("Off by default. When on, text and images you copy are shared both ways, and the virtual machine can read your Mac clipboard while its window is active — including what you copied before connecting. Needs spice-vdagent in the guest. The Clipboard item in a session’s toolbar turns sharing on or off for that session only and does not change this switch.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text("Copy on the Mac, paste in the guest with the guest’s own shortcut (Ctrl+V on Windows/Linux; Cmd+V only if the guest uses macOS).")

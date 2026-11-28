@@ -22,20 +22,38 @@ struct ClipboardControllerLifecycleTests {
         #expect(fixture.board.string(forType: .string) == "Guest text")
     }
 
-    /// The session Clipboard toolbar item flips `shareClipboard`; turning it on must offer
-    /// what is already on the Mac clipboard now, not after the next 500 ms poll tick.
-    @Test func enablingSharingOffersTheCurrentPasteboardImmediately() async throws {
+    /// The session Clipboard toolbar item flips the session-scoped sharing choice; turning it
+    /// on must offer what is already on the Mac clipboard now, not after the next poll tick,
+    /// and must not write the General setting (QA3-02).
+    @Test func enablingSessionSharingOffersTheCurrentPasteboardImmediately() async throws {
         let fixture = makeFixture(sharing: false); defer { fixture.close() }
         fixture.board.setString("already copied", forType: .string)
         await fixture.controller.poll()
         #expect(await fixture.probe.actions.isEmpty, "Sharing is off: nothing may be offered")
 
-        fixture.settings.shareClipboard = true
+        fixture.preference.isEnabled = true
         // Only yielding runs the preference observer's direct poll; the timer is still asleep.
         let offered = try #require(await waitForOffer(fixture.probe))
         #expect(offered == [.utf8Text])
+        #expect(!fixture.settings.shareClipboard, "The session toggle must not persist the General setting")
         await fixture.deliver(.request(selection: .clipboard, type: .utf8Text))
         #expect(await fixture.probe.actions.last == .provide(.utf8Text, Array("already copied".utf8)))
+    }
+
+    /// A session override wins over the General setting and is revoked when the session
+    /// override changes; General changes do not silently re-enable an overridden-off session.
+    @Test func sessionOverrideIsIndependentOfTheGeneralSetting() async {
+        let fixture = makeFixture(sharing: true); defer { fixture.close() }
+        fixture.preference.isEnabled = false
+        #expect(!fixture.preference.isEnabled)
+        fixture.settings.shareClipboard = false
+        fixture.settings.shareClipboard = true
+        #expect(!fixture.preference.isEnabled, "The session's explicit off choice keeps winning")
+        fixture.board.setString("session text", forType: .string)
+        await fixture.controller.poll()
+        #expect(await fixture.probe.actions.isEmpty)
+        fixture.preference.isEnabled = true
+        #expect(await waitForOffer(fixture.probe) == [.utf8Text])
     }
 
     @Test func localCopyWinsOverAnOutstandingGuestReply() async {
@@ -264,17 +282,20 @@ struct ClipboardControllerLifecycleTests {
         let transport = ClipboardController.Transport(events: { probe.events }, authorization: { await probe.authorization },
             submit: { action, authorization, sharing in await probe.submit(action, authorization: authorization, sharing: sharing) })
         let session = SpiceSession(profile: ConnectionProfile(host: "clipboard.example.invalid"))
+        let preference = ClipboardSharingPreference(settings: settings)
         let controller: ClipboardController
-        if let converter { controller = ClipboardController(session: session, settings: settings, pasteboard: board, transport: transport, now: now, imageConverter: converter) }
-        else { controller = ClipboardController(session: session, settings: settings, pasteboard: board, transport: transport, now: now) }
+        if let converter { controller = ClipboardController(session: session, sharing: preference, pasteboard: board, transport: transport, now: now, imageConverter: converter) }
+        else { controller = ClipboardController(session: session, sharing: preference, pasteboard: board, transport: transport, now: now) }
         controller.isWindowActive = { active.value }
         controller.start(); controller.setAvailable(true)
-        return Fixture(board: board, settings: settings, probe: probe, active: active, controller: controller)
+        return Fixture(board: board, settings: settings, preference: preference,
+                       probe: probe, active: active, controller: controller)
     }
     @MainActor
     private struct Fixture {
         let board: NSPasteboard
         let settings: AppSettings
+        let preference: ClipboardSharingPreference
         let probe: Probe
         let active: ActiveWindow
         let controller: ClipboardController

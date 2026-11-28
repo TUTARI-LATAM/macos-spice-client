@@ -12,7 +12,7 @@ struct ClipboardToolbarState: Equatable {
     var agentConnected: Bool
     /// The guest agent advertises clipboard-by-demand, i.e. it can share the clipboard.
     var available: Bool
-    /// `AppSettings.shareClipboard` for this session (off by default).
+    /// The session's effective `shareClipboard` choice (General default or session override).
     var sharingEnabled: Bool
 
     /// Sharing is on and usable right now; the icon fills to show it at a glance.
@@ -57,8 +57,8 @@ struct ClipboardToolbarState: Equatable {
     )
 }
 
-/// Session toolbar menu for clipboard sharing: shows agent support and toggles the
-/// per-session `shareClipboard` preference without opening Settings. Off by default.
+/// Session toolbar menu for clipboard sharing: shows agent support and toggles clipboard
+/// sharing for this session only, without writing or opening the General preference.
 struct ClipboardToolbarItem: View {
     @Bindable var controller: SessionController
     let connected: Bool
@@ -67,20 +67,21 @@ struct ClipboardToolbarItem: View {
         let state = ClipboardToolbarState(connected: connected,
                                           agentConnected: controller.agentConnected,
                                           available: controller.clipboardAvailable,
-                                          sharingEnabled: controller.sessionSettings.shareClipboard)
+                                          sharingEnabled: controller.clipboardSharing.isEnabled)
         Menu {
             if let note = state.availabilityNote {
                 Text(note)
             } else if state.available {
                 Text("The guest agent supports clipboard sharing.")
             }
-            Toggle("Share Clipboard", isOn: Binding(
-                get: { controller.sessionSettings.shareClipboard },
-                set: { controller.sessionSettings.shareClipboard = $0 }
+            Toggle("Share Clipboard in This Session", isOn: Binding(
+                get: { controller.clipboardSharing.isEnabled },
+                set: { controller.clipboardSharing.isEnabled = $0 }
             ))
             .disabled(!state.canToggleSharing)
             Divider()
             Text(ClipboardToolbarState.pasteHint)
+            Text("Applies to this session only; the General settings switch provides the default.")
             if state.isActive {
                 Text("Shared while this session window is active.")
             }

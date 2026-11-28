@@ -43,7 +43,9 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
     /// Windows and Linux guests paste with Control, so a Mac user whose Command key is
     /// forwarded as Super cannot paste with ⌘V unless they enable this. It is off by default
     /// and only covers those three plain Command chords; every other Command chord and every
-    /// app/reserved chord keeps the existing behaviour (A01).
+    /// app/reserved chord keeps the existing behaviour (A01). While it is on, the Command key's
+    /// Super press is withheld until a non-mapped Command chord needs it, so a mapped chord is
+    /// a clean Ctrl chord with no bare Windows-key tap before it (QA3-01).
     var mapsCommandEditingToControl = false
 
     /// Guest scancodes for the opt-in editing chords (physical macOS key codes). The guest's
@@ -94,10 +96,10 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
     /// Guest input for one opt-in ⌘C/⌘V/⌘X chord.
     ///
     /// - Parameter superScancode: The Command scancode currently held on the guest wire, if
-    ///   any. It is released for the chord but deliberately not restored here: the display
-    ///   view restores it lazily on the next non-mapped Command chord. Restoring it right away
-    ///   would make releasing Command produce a bare Super tap in the guest (Start menu /
-    ///   desktop overview).
+    ///   any. Lazy mode normally leaves this `nil` (Super is never pressed for a mapped chord,
+    ///   so the guest sees no bare Windows-key tap). It is non-nil only when mapping was
+    ///   enabled while Command was held or a non-mapped chord already sent Super; then Super
+    ///   is released for the chord and re-armed to be pressed lazily again.
     static func controlChordSteps(scancode: UInt16, superScancode: UInt16?) -> [GuestKeyStep] {
         var steps: [GuestKeyStep] = []
         if let superScancode { steps.append(.up(superScancode)) }

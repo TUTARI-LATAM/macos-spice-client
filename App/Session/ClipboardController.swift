@@ -21,7 +21,7 @@ final class ClipboardController {
         let receipt: ClipboardRequestReceipt
         var discard = false
     }
-    private let settings: AppSettings
+    private let sharingPreference: ClipboardSharingPreference
     private let pasteboard: NSPasteboard
     private let transport: Transport
     private let convertImage: ImageConverter
@@ -45,13 +45,13 @@ final class ClipboardController {
     private var deferredGrab: ([ClipboardDataType], ClipboardAgentAuthorization)?
     var isWindowActive: () -> Bool = { false }
 
-    init(session: SpiceSession, settings: AppSettings, pasteboard: NSPasteboard = .general,
+    init(session: SpiceSession, sharing: ClipboardSharingPreference, pasteboard: NSPasteboard = .general,
          transport: Transport? = nil, requestTimeout: Duration = .seconds(5),
          now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          imageConverter: @escaping ImageConverter = { data, requirePNG in
              await Task.detached(priority: .utility) { ClipboardImageCodec.encodePNG(data, requirePNG: requirePNG) }.value
          }) {
-        self.settings = settings; self.pasteboard = pasteboard
+        self.sharingPreference = sharing; self.pasteboard = pasteboard
         self.transport = transport ?? Transport(events: { session.clipboardEvents },
             authorization: { await session.clipboardAuthorization },
             submit: { action, authorization, sharing in
@@ -114,7 +114,7 @@ final class ClipboardController {
         wasActive = active
     }
 
-    private var allowed: Bool { running && available && settings.shareClipboard && isWindowActive() }
+    private var allowed: Bool { running && available && sharingPreference.isEnabled && isWindowActive() }
 
     private func revoke() {
         revision &+= 1
@@ -304,14 +304,16 @@ final class ClipboardController {
     }
 
     private func observePreference() {
-        let sharing = self.sharing
+        let authority = self.sharing
+        let preference = sharingPreference
         withObservationTracking {
-            _ = settings.shareClipboard
-        } onChange: { [weak self, weak sharing] in
+            // Tracks the session override and (while following it) the General setting.
+            _ = preference.isEnabled
+        } onChange: { [weak self, weak authority] in
             // Observation fires at willSet. Revocation is synchronous and only
             // touches the Sendable authority, so queued DATA cannot start while
             // a main-actor cleanup callback is waiting to run.
-            sharing?.invalidate()
+            authority?.invalidate()
             Task { @MainActor [weak self] in
                 guard let self, self.running, !self.stopped else { return }
                 self.revoke()

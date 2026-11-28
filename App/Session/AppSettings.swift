@@ -53,6 +53,9 @@ final class AppSettings {
     }
 
     /// Copy & paste between the Mac and the guest (needs spice-vdagent in the guest).
+    ///
+    /// This is the General default for new sessions. The Clipboard toolbar item changes a
+    /// session-scoped override (`ClipboardSharingPreference`) and never writes this value.
     var shareClipboard: Bool {
         didSet { persist(shareClipboard, forKey: Keys.shareClipboard) }
     }
@@ -62,7 +65,8 @@ final class AppSettings {
     /// Off by default. Command is normally forwarded as the Windows/Super key, which is what
     /// Windows and Linux guests expect for their own shortcuts — not for copying and pasting.
     /// This only remaps those three plain Command chords; every other Command chord keeps the
-    /// normal Super behaviour, and app/reserved chords are unaffected (A01).
+    /// normal Super behaviour, and app/reserved chords are unaffected (A01). It is read when a
+    /// session starts, so (like Command forwarding) it applies to new sessions.
     var mapCommandEditingToControl: Bool {
         didSet { persist(mapCommandEditingToControl, forKey: Keys.mapCommandEditingToControl) }
     }
