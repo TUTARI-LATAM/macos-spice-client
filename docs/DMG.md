@@ -103,7 +103,7 @@ Debe mostrar `arm64 x86_64` y **no** debe contener `get-task-allow`.
 
 ## 4. Release por tag (CI)
 
-El workflow [`release.yml`](../.github/workflows/release.yml) ya existe y se dispara con tags:
+El workflow [`release.yml`](../.github/workflows/release.yml) se dispara con tags:
 
 ```bash
 git tag 0.2.0
@@ -117,16 +117,31 @@ Hace:
 - comprobación de warnings, firma y entitlements;
 - DMG + `.sha256`;
 - GitHub Release (pre-release si el tag tiene sufijo, p. ej. `0.2.0-beta.1`);
-- actualización del cask `Casks/macos-spice-client.rb` (solo releases estables).
+- actualización del cask `Casks/macos-spice-client.rb` (solo releases estables), solo después de
+  comprobar que la `url`/`homepage` del cask apuntan a este repositorio (`$GITHUB_REPOSITORY`).
+  Si el cask siguiera apuntando a otro repo, el workflow falla antes de commitear el cask.
+
+También se puede lanzar a mano (**Actions › Release › Run workflow**) con:
+
+- `tag`: un tag de versión que ya exista en `origin`;
+- `dry_run`: `true` por defecto. Un dispatch solo hace build + DMG + comprobaciones: no publica
+  release ni toca el cask. `dry_run: false` es un opt-in explícito para republicar el release y
+  el cask de ese tag (por ejemplo, si el push del tag ocurrió con Actions deshabilitado); el tag
+  debe existir ya en `origin` y el cask pasa por la guarda de URL.
 
 El workflow usa `MACOS_RUNNER` (por defecto `macos-26`) y `XCODE_PATH` (opcional) como variables
-del repositorio. Para builds estables, fijar ambos en lugar de depender del runner “latest”.
+del repositorio. Para builds estables, fijar ambos en lugar de depender del runner "latest".
 
-> **Antes del primer release de TUTARI:** el cask sigue apuntando a
-> `github.com/pawelwiecaszek/...`. El workflow actualiza `version`/`sha256`, pero no la URL. Si
-> publicas en TUTARI, `brew install` descargará el DMG del upstream y el checksum no coincidirá.
-> Cambia `url` y `homepage` en el cask, y los enlaces del README. Ver
-> [`docs/PROXMOX.md`](PROXMOX.md) §5.
+El workflow de CI (`.github/workflows/ci.yml`) tiene además un job manual `release-dmg` que hace
+un build Release arm64 y un DMG con `scripts/make-dmg.sh --skip-tests --archs arm64`, incluidas
+las comprobaciones de firma/entitlements del script. Tampoco publica nada; sirve para probar el
+camino de release sin crear un tag.
+
+> **Estado del fork (TUTARI-LATAM), a fecha de este cambio:** el repositorio todavía no tiene
+> tags ni releases. El cask ya apunta a `github.com/TUTARI-LATAM/...`, pero sus
+> `version`/`sha256` son marcadores de posición: `brew install` fallará hasta que se publique el
+> primer tag estable. Para el primer release falta además habilitar GitHub Actions en la
+> configuración del repositorio (los forks empiezan con Actions deshabilitado).
 
 ---
 
@@ -195,13 +210,15 @@ build local.
 | `hdiutil: Operation not permitted` | Sandbox/entorno restringido; ejecuta en una terminal normal |
 | `codesign --verify` falla | La app no se firmó ad-hoc; usa el build del script o firma con `codesign -s -` |
 | Gatekeeper bloquea la app | Firma ad-hoc sin notarizar; usar “Abrir igualmente” tras verificar SHA-256 |
-| El cask descarga otro binario | La URL del cask apunta al upstream; ver §4 |
+| El workflow de release falla por la URL del cask | El cask debe apuntar a `github.com/$GITHUB_REPOSITORY`; ver §4 |
 | `swift test` falla por `TestingMacros` | Usa Xcode completo, no solo Command Line Tools |
 
 ---
 
 ## 8. Checklist antes de publicar
 
+- [ ] GitHub Actions está habilitado en la configuración del repositorio.
+- [ ] El workflow Release en modo `dry_run` (workflow_dispatch) termina en verde.
 - [ ] `scripts/make-dmg.sh --version X.Y.Z` termina sin warnings.
 - [ ] `shasum -a 256 -c …dmg.sha256` pasa.
 - [ ] `hdiutil verify` pasa.

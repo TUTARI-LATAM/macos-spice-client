@@ -1,4 +1,6 @@
-# Package tests and an app build (failing on Swift warnings) for every push and pull request.
+# Package tests, an app build (failing on Swift warnings), test-target compilation and hosted
+# app tests for every push and pull request. A manual dispatch additionally runs a Release/DMG
+# smoke job (build + signature checks + DMG, never publishes anything).
 name: CI
 
 on:
@@ -7,6 +9,7 @@ on:
     paths-ignore: ["**.md", "Casks/**", "docs/**"]
   pull_request:
     paths-ignore: ["**.md", "Casks/**", "docs/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +21,7 @@ concurrency:
 jobs:
   build:
     runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # Only GitHub-hosted runners: a self-hosted runner picked via MACOS_RUNNER would run
       # untrusted code (pull requests) on a persistent machine.
@@ -40,6 +43,40 @@ jobs:
           git fetch -q --depth=1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
 
+      # Cheap, Xcode-free guard: a scheme that omits package test suites silently skips
+      # tests, and a stale app BuildableName breaks the test action.
+      - name: Check shared scheme test coverage
+        run: |
+          ruby <<'RUBY'
+          manifest = File.read("Packages/SpiceKit/Package.swift")
+          scheme = File.read("SpiceClient.xcodeproj/xcshareddata/xcschemes/SpiceClient.xcscheme")
+          project = File.read("SpiceClient.xcodeproj/project.pbxproj")
+
+          manifest_tests = manifest.scan(/\.testTarget\(\s*(?:\n\s*)?name:\s*"([A-Za-z0-9_]+)"/m).flatten.sort
+          scheme_tests = scheme.scan(%r{<TestableReference\b.*?</TestableReference>}m)
+                                .select { |ref| ref.include?("container:Packages/SpiceKit") }
+                                .map { |ref| ref[/BlueprintName\s*=\s*"([A-Za-z0-9_]+)"/, 1] }
+                                .compact.sort
+          missing = manifest_tests - scheme_tests
+          extra = scheme_tests - manifest_tests
+          unless missing.empty?
+            abort "Shared scheme is missing package test suites: #{missing.join(', ')}"
+          end
+          unless extra.empty?
+            abort "Shared scheme registers test suites not in Package.swift: #{extra.join(', ')}"
+          end
+
+          app_buildable = project[/path = "([^"]+\.app)"; sourceTree = BUILT_PRODUCTS_DIR;/, 1]
+          scheme_app = scheme[/<BuildActionEntry\b.*?BuildableName\s*=\s*"([^"]+\.app)"/m, 1]
+          unless scheme_app == app_buildable
+            abort "Shared scheme app BuildableName '#{scheme_app}' != project product '#{app_buildable}'"
+          end
+          unless scheme.include?('BuildableName = "SpiceClientUITests.xctest"')
+            abort "Shared scheme must keep the SpiceClientUITests test target"
+          end
+          puts "Shared scheme covers #{scheme_tests.size} package test suites and app '#{scheme_app}'"
+          RUBY
+
       - name: Select Xcode
         run: |
           if [ -n "${{ vars.XCODE_PATH }}" ]; then sudo xcode-select -s "${{ vars.XCODE_PATH }}"; fi
@@ -50,15 +87,63 @@ jobs:
         working-directory: Packages/SpiceKit
         run: swift test
 
-      - name: Build app
+      # build-for-testing compiles the app and every test target registered in the shared
+      # scheme (SpiceClientTests, SpiceClientUITests and the package suites).
+      - name: Build app and test targets
         run: |
           set -o pipefail
           mkdir -p build
           xcodebuild -project SpiceClient.xcodeproj -scheme SpiceClient -configuration Debug \
             -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
-            build 2>&1 | tee build/xcodebuild.log
-          if grep -E '\.swift:[0-9]+:[0-9]+: warning' build/xcodebuild.log; then
+            build-for-testing 2>&1 | tee build/xcodebuild-build-for-testing.log
+          if grep -E '\.swift:[0-9]+:[0-9]+: warning' build/xcodebuild-build-for-testing.log; then
             echo "::error::Swift warnings found"
             exit 1
           fi
+
+      # Only the hosted app tests here. UI tests are XCTest and need a real window server /
+      # accessibility session; keep them out of the per-PR gate (run locally or in a separate
+      # job) so runner limitations do not block merges.
+      - name: Run hosted app tests
+        run: |
+          set -o pipefail
+          xcodebuild -project SpiceClient.xcodeproj -scheme SpiceClient -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            -only-testing:SpiceClientTests test-without-building \
+            2>&1 | tee build/xcodebuild-hosted-tests.log
+
+  # Manual-only smoke of the release path: Release build, signature/entitlement checks inside
+  # scripts/make-dmg.sh, DMG creation and hdiutil verification. It uploads/publishes nothing.
+  release-dmg:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - name: Require a GitHub-hosted runner
+        if: runner.environment != 'github-hosted'
+        run: |
+          echo "::error::This workflow must run on a GitHub-hosted runner (got '${{ runner.environment }}')"
+          exit 1
+
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git config http.https://github.com/.extraheader \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Select Xcode
+        run: |
+          if [ -n "${{ vars.XCODE_PATH }}" ]; then sudo xcode-select -s "${{ vars.XCODE_PATH }}"; fi
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain || true
+
+      - name: Build Release DMG (smoke, no publish)
+        run: |
+          scripts/make-dmg.sh --skip-tests --archs arm64 --version 0.0.0-ci --output build/ci

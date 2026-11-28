@@ -147,12 +147,13 @@ Leyenda: **Sí** = implementado; **Parcial** = existe con límites; **No** = no 
    error “the CA certificate can't be read” al conectar desde la lista de VMs. Ver
    [`ProxmoxClient.connectionFileText`](../Packages/SpiceKit/Sources/Proxmox/ProxmoxClient.swift)
    y el test de regresión en `ProxmoxTests`.
-2. **Identidad del fork** — el README, el cask y el workflow de release siguen apuntando a
-   `pawelwiecaszek`. Si TUTARI publica sus propios DMG, el cask descargaría el binario del
-   upstream. Ver `docs/PROXMOX.md` §5 y la checklist de `docs/DMG.md`.
+2. **Identidad del fork** — el cask, el README y el workflow de release ya apuntan a
+   `TUTARI-LATAM` (y el release rechaza un cask que no apunte a su propio repo), pero TUTARI
+   todavía no tiene ningún tag ni release: falta publicar el primero. Ver
+   `docs/PROXMOX.md` §5 y la checklist de `docs/DMG.md`.
 3. **Fijar el bundle ID antes de distribuir** — hoy es
    `com.pawelwiecaszek.spiceclient`; cambiarlo después migra Keychain, contenedor y permisos.
-   Decidir si el fork se instala “encima” del original o como app independiente.
+   Es una decisión pendiente: instalarse “encima” del original o como app independiente.
 
 ### P1 — flujos de archivos
 

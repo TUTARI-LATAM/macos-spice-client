@@ -1,16 +1,20 @@
 # Homebrew cask for MacOS Spice Client. The release workflow updates `version` and
-# `sha256` whenever a version tag is pushed.
+# `sha256` whenever a stable version tag is pushed.
 #
-#   brew tap pawelwiecaszek/macos-spice-client https://github.com/pawelwiecaszek/macos-spice-client
+# This fork (TUTARI-LATAM) has not published a release yet, so the version/checksum below are
+# placeholders and `brew install` fails with a 404 until the first stable tag exists. The
+# release workflow refuses to update this cask unless its URL points at this repository.
+#
+#   brew tap TUTARI-LATAM/macos-spice-client https://github.com/TUTARI-LATAM/macos-spice-client
 #   brew install --cask macos-spice-client
 cask "macos-spice-client" do
-  version "0.1.1"
-  sha256 "03f5dba926f9b21b926b194a6b8171d36d76b52b5695d3f530c048a3dbfec336"
+  version "0.0.0"
+  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://github.com/pawelwiecaszek/macos-spice-client/releases/download/#{version}/MacOS-Spice-Client-#{version}.dmg"
+  url "https://github.com/TUTARI-LATAM/macos-spice-client/releases/download/#{version}/MacOS-Spice-Client-#{version}.dmg"
   name "MacOS Spice Client"
   desc "Native SPICE remote display client for Proxmox VE and QEMU virtual machines"
-  homepage "https://github.com/pawelwiecaszek/macos-spice-client"
+  homepage "https://github.com/TUTARI-LATAM/macos-spice-client"
 
   livecheck do
     url :url
@@ -29,6 +33,9 @@ cask "macos-spice-client" do
     open System Settings › Privacy & Security and click "Open Anyway".
   EOS
 
+  # TODO(fork-identity): these paths follow PRODUCT_BUNDLE_IDENTIFIER, which still is
+  # com.pawelwiecaszek.spiceclient in this task. Update them together with the bundle ID
+  # (docs/PROXMOX.md §5) so `brew uninstall --zap` keeps removing this app's data.
   zap trash: [
     "~/Library/Application Scripts/com.pawelwiecaszek.spiceclient",
     "~/Library/Containers/com.pawelwiecaszek.spiceclient",

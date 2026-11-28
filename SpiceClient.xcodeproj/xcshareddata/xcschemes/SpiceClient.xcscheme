@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A1B2C3D40000000000001009"
-               BuildableName = "SpiceClient.app"
+               BuildableName = "MacOS Spice Client.app"
                BlueprintName = "SpiceClient"
                ReferencedContainer = "container:SpiceClient.xcodeproj">
             </BuildableReference>
@@ -44,6 +44,8 @@
                ReferencedContainer = "container:SpiceClient.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <!-- Keep in sync with the testTarget list in Packages/SpiceKit/Package.swift;
+              CI verifies the shared scheme covers every package test suite. -->
          <TestableReference
             skipped = "NO">
             <BuildableReference
@@ -51,6 +53,26 @@
                BlueprintIdentifier = "VVFileTests"
                BuildableName = "VVFileTests"
                BlueprintName = "VVFileTests"
+               ReferencedContainer = "container:Packages/SpiceKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "USBRedirWireTests"
+               BuildableName = "USBRedirWireTests"
+               BlueprintName = "USBRedirWireTests"
+               ReferencedContainer = "container:Packages/SpiceKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "USBEmulationTests"
+               BuildableName = "USBEmulationTests"
+               BlueprintName = "USBEmulationTests"
                ReferencedContainer = "container:Packages/SpiceKit">
             </BuildableReference>
          </TestableReference>
@@ -88,6 +110,46 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "SpiceKitTests"
+               BuildableName = "SpiceKitTests"
+               BlueprintName = "SpiceKitTests"
+               ReferencedContainer = "container:Packages/SpiceKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "RavadaTests"
+               BuildableName = "RavadaTests"
+               BlueprintName = "RavadaTests"
+               ReferencedContainer = "container:Packages/SpiceKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ProxmoxTests"
+               BuildableName = "ProxmoxTests"
+               BlueprintName = "ProxmoxTests"
+               ReferencedContainer = "container:Packages/SpiceKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "AudioHostTests"
+               BuildableName = "AudioHostTests"
+               BlueprintName = "AudioHostTests"
+               ReferencedContainer = "container:Packages/SpiceKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "SpiceChannelsTests"
                BuildableName = "SpiceChannelsTests"
                BlueprintName = "SpiceChannelsTests"
@@ -111,7 +173,7 @@
          <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A1B2C3D40000000000001009"
-               BuildableName = "SpiceClient.app"
+               BuildableName = "MacOS Spice Client.app"
                BlueprintName = "SpiceClient"
                ReferencedContainer = "container:SpiceClient.xcodeproj">
             </BuildableReference>
@@ -128,7 +190,7 @@
          <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A1B2C3D40000000000001009"
-               BuildableName = "SpiceClient.app"
+               BuildableName = "MacOS Spice Client.app"
                BlueprintName = "SpiceClient"
                ReferencedContainer = "container:SpiceClient.xcodeproj">
             </BuildableReference>
