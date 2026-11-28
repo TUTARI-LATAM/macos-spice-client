@@ -159,7 +159,7 @@ Prioridad:
 
 - **P0**: ya resuelto (CA Proxmox).
 - **P1**: WebDAV/folder sharing, file list, proxy host, node refresh, identidad del fork.
-- **P2**: display config, per-head, SASL, migración, opciones `.vv`.
+- **P2**: display config, SASL, migración, opciones `.vv`.
 - **P3**: isochronous, CELT, sesiones compartidas.
 - **No hacer**: `FILE_XFER` inverso, VP8/VP9, VNC/RDP.
 
@@ -174,7 +174,7 @@ Prioridad:
 | P1 | Proxmox proxy host | `proxy=` distinto del host de API | Baja | P1 | `proxmox` |
 | P2 | Proxmox node refresh | Resolver nodo tras migración | Baja | P1 | `proxmox` |
 | A1 | `DISPLAY_CONFIG` | `color-depth` / `disable-effects` al agente | Baja | P2 | `agent` |
-| D1 | Per-head windows | Superficie multi-head con varias salidas | Media | P2 | `display` |
+| D1 | ~~Per-head windows~~ | Incluido en el merge (C4) | Media | Hecho | `display` |
 | T1 | SASL | `SPICE_COMMON_CAP_AUTH_SASL` | Media/Alta | P2 | `transport` |
 | M1 | Migración en vivo | `MIGRATE_BEGIN/SWITCH_HOST/DATA` y reconexión de canales | Alta | P2 | `transport` + `display` |
 | V1 | Opciones `.vv` | `disable-channels`, `tls-ciphers`, `unix-path`, `version` | Baja/Media | P2 | `wire`/`transport` |
@@ -247,9 +247,10 @@ dependencias sin aprobación; un servidor HTTP/WebDAV mínimo en Swift es viable
 - Mapear `ConnectionProfile.colorDepth`/`disableEffects` y un ajuste de app.
 - Tests de flags y depth; sin efectos si el agente no lo soporta.
 
-### 4.6 D1 — Per-head windows (P2)
+### 4.6 D1 — Per-head windows (hecho en el merge)
 
-- Hoy se abre una ventana por **canal** de display, no por **head** dentro de una superficie.
+- El stack de rrosson implementa per-head con textura compartida; queda como base para futuras mejoras.
+- Antes se abría una ventana por **canal** de display, no por **head** dentro de una superficie.
 - Referencia: PR #10 de upstream (no mergeado) y `SPICE_MSG_DISPLAY_MONITORS_CONFIG`.
 - Requiere: geometría por monitor, mapeo de puntero por head, resize completo, límites.
 - Empezar por el caso Linux (una superficie, varios heads) y dejar Windows (varios canales)
@@ -310,7 +311,6 @@ dependencias sin aprobación; un servidor HTTP/WebDAV mínimo en Swift es viable
 ### Fase 2 — Paridad de protocolo (P2)
 
 - A1 display config.
-- D1 per-head windows.
 - V1 opciones `.vv`.
 - T1 SASL (solo si se decide).
 - M1 migración (solo tras fase 1).
