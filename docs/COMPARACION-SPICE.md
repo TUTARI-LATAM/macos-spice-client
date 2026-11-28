@@ -1,7 +1,7 @@
 # Comparación con SPICE upstream y alcance de este fork
 
 **Fecha de la auditoría:** 2026-11-28  
-**Commit auditado:** `5374b9d` (`main`, idéntico a `pawelwiecaszek/macos-spice-client` 0.1.1)  
+**Commit auditado:** `11c6d1a` (merge de `67be9b1` + `ea732b6`)  
 **Alcance:** cliente nativo de macOS de este repositorio frente al cliente oficial de referencia
 (`remote-viewer` / `spice-gtk`), el protocolo `spice-protocol` y la integración con Proxmox VE.
 
@@ -24,14 +24,20 @@ Conclusión rápida:
   `disable-channels`, `tls-ciphers`, `unix-path`, zoom/kiosk/keymap).
 - **Extras que el cliente oficial no tiene** (o no tiene en macOS): app nativa sandboxed,
   integración con la API REST de Proxmox (lista de VMs, encendido/apagado, ticket fresco al
-  reconectar), reconexión automática, montaje de ISO como CD-ROM USB emulado y lector CCID
-  emulado cuando el servidor no ofrece canal smartcard.
+  reconectar), reconexión automática, montaje de ISO como CD-ROM USB emulado, lector CCID
+  emulado cuando el servidor no ofrece canal smartcard, portal Ravada y helper de descargas.
+
+El merge del stack de rrosson añade además: per-head windows, ROP3/strokes/text, sincronización
+de canales, timing de audio/vídeo y endurecimiento de ciclos de vida de clipboard, file transfer,
+USB/ISO y smartcard. Sigue sin incluir WebDAV, SASL ni migración en vivo.
 - **Copiar/pegar archivos**: texto e imágenes sí son bidireccionales. Los **archivos** no:
   `vdagent` solo define `FILE_XFER` del cliente al huésped. Para flujo bidireccional de archivos
   el camino oficial es **WebDAV/folder sharing**, que este cliente todavía no implementa.
 
-El fork, tal como está, **no añade ni quita nada** respecto de `pawelwiecaszek` 0.1.1: es una
-copia exacta. Las diferencias empiezan cuando decidamos qué parches propios mantenemos.
+El fork ya no es una copia exacta de `pawelwiecaszek` 0.1.1: `main` incluye el stack de
+`rrosson/feat/ravada-machine-actions` (`67be9b1`) más el fix de CA (`ea732b6`). El código de
+Proxmox apenas cambió; el resto del stack añade Ravada, mejoras de display/audio y fixes de
+ciclos de vida.
 
 ---
 
@@ -72,11 +78,14 @@ Leyenda: **Sí** = implementado; **Parcial** = existe con límites; **No** = no 
 | MJPEG | **Sí** | Sí | — |
 | Vídeo H.264 / H.265 (VideoToolbox) | **Sí** | Sí (GStreamer) | El cliente solo anuncia lo que el Mac puede decodificar |
 | VP8 / VP9 | **No** (deliberado) | Sí, según build | VP9 de spice-server es 4:4:4 y VideoToolbox lo rechaza; VP8 no tiene decoder nativo |
-| Múltiples monitores | **Parcial** (hasta 4 displays, una ventana por display) | Sí (nº arbitrario) | Falta el caso “una superficie con varios heads”; upstream tiene el PR #10 abierto |
+| Múltiples monitores | **Sí** (hasta 4 displays; per-head con textura compartida) | Sí (nº arbitrario) | C4 del stack de rrosson; límite de 4 |
 | Redimensionado automático del huésped | **Sí** (monitors config, debounce) | Sí | — |
 | Teclado PC AT set-1, modificadores, Caps Lock | **Sí** | Sí | — |
 | Ratón cliente/servidor, cursor, hotkeys | **Sí** | Sí | — |
 | Multi-monitor con posición física | **Parcial** | Sí | Sin `MONITORS_PHYSICAL_SIZE` |
+| ROP3, strokes y raster text | **Sí** (C1) | Sí | Implementado con fixtures y pruebas de límites |
+| Sincronización de canales/cachés | **Sí** (C2) | Sí | Barreras y ownership de caché |
+| Timing de audio/vídeo | **Sí** (C3) | Sí | Buffering, reloj multimedia y deadlines de vídeo |
 | GL/virgl | **No** (no-objetivo) | Sí | No aplica al modelo Metal actual |
 
 ### 3.2 Audio
@@ -161,8 +170,8 @@ Leyenda: **Sí** = implementado; **Parcial** = existe con límites; **No** = no 
 8. `disable-channels`, `tls-ciphers`, `unix-path`, comprobación de `version`/`versions`.
 9. `DISPLAY_CONFIG` para `color-depth`/`disable-effects`.
 10. Zoom, kiosk, keymap remap, `spice://` URI.
-11. Per-head windows para superficies multi-head (upstream PR #10).
-12. Endurecimiento de ciclos de vida de clipboard/USB/ISO/smartcard (upstream PR #11).
+11. ~~Per-head windows~~ (incluido en el merge, C4).
+12. ~~Endurecimiento de ciclos de vida~~ (incluido en el merge, C5).
 
 ---
 
@@ -174,6 +183,10 @@ Leyenda: **Sí** = implementado; **Parcial** = existe con límites; **No** = no 
   ticket nuevo para reconectar, CA del clúster, pin de huella y token en Keychain.
 - **Reconexión automática** en la misma ventana, conservando geometría, USB/ISO/smartcard y
   micrófono.
+- **Per-head windows, drawing correctness, sincronización de canales y timing A/V** del stack
+  de rrosson.
+- **Portal Ravada** y **helper de descargas** (incluidos por el merge; no aportan nada al flujo
+  Proxmox puro).
 - **Montaje de ISO** sin depender de un CD-ROM físico.
 - **Lector CCID emulado** cuando el servidor no tiene `ccid-card-passthru`.
 - **Política de seguridad estricta** en `.vv` (CA única, `host-subject`, `secure-channels` sin
@@ -332,13 +345,14 @@ publicado y no reconstruir tags antiguos. Ver `docs/DMG.md`.
 
 ## 9. Plan recomendado
 
-1. **Ahora**: mantener el fork en 0.1.1, aplicar el fix de CA y el script de DMG; decidir
-   identidad (bundle ID, cask, URLs) antes del primer release propio.
-2. **Siguiente**: implementar WebDAV/folder sharing en modo lectura y probarlo con Proxmox
+1. **Hecho**: base estable `main` con el merge del stack de rrosson + fix de CA + docs/DMG.
+2. **Siguiente**: decidir identidad del fork (bundle ID, cask, URLs); validar DMG y sesión real
+   de Proxmox sobre el merge.
+3. **Después**: implementar WebDAV/folder sharing en modo lectura y probarlo con Proxmox
    “Foldersharing” + `spice-webdavd`.
-3. **Después**: escritura en la carpeta compartida, `CLIPBOARD_FILE_LIST`, y límites de
+4. **Más tarde**: escritura en la carpeta compartida, `CLIPBOARD_FILE_LIST`, y límites de
    seguridad.
-4. **Opcional**: per-head windows, SASL/migración, USB isochronous.
+5. **Opcional**: SASL, migración, USB isochronous.
 
 No recomiendo perseguir “copy/paste de archivos bidireccional” como mensaje nuevo de `vdagent`:
 no existe en el protocolo y obligaría a modificar el agente del huésped. La carpeta WebDAV es la

@@ -1,7 +1,7 @@
 # Plan de equipo multi-agente y protocolos pendientes
 
 **Fecha:** 2026-11-28  
-**Base:** `ea732b6` (`fix(proxmox): don't double-escape the CA from spiceproxy`)  
+**Base:** `11c6d1a` (merge de `67be9b1` + `ea732b6`)  
 **Objetivo:** cerrar las brechas de protocolo de forma paralela, sin que dos agentes pisen el
 mismo código y sin relajar las reglas de seguridad/licencias de `AGENTS.md`.
 
@@ -14,7 +14,8 @@ mismo código y sin relajar las reglas de seguridad/licencias de `AGENTS.md`.
   - test de regresión `spiceproxyCAIsNotDoubleEscaped` en
     [`ProxmoxTests`](../Packages/SpiceKit/Tests/ProxmoxTests/ProxmoxTests.swift#L23)
   - `swift test`: 124 tests pasan.
-- El fork sigue siendo funcionalmente idéntico a `pawelwiecaszek` 0.1.1 más ese fix.
+- `main` ya integra el stack completo de rrosson (`67be9b1`), incluido Ravada, per-head,
+  drawing, timing A/V y fixes de ciclos de vida, más el fix de CA.
 - La comparación de capacidades está en
   [`docs/COMPARACION-SPICE.md`](COMPARACION-SPICE.md).
 - La build de DMG está en [`docs/DMG.md`](DMG.md) y
@@ -286,8 +287,9 @@ dependencias sin aprobación; un servidor HTTP/WebDAV mínimo en Swift es viable
 - [x] Fix CA Proxmox + test.
 - [x] Documento de comparación.
 - [x] Script DMG + workflow.
+- [x] Merge del stack `67be9b1` en `main`.
 - [ ] Decidir identidad del fork (bundle ID/cask/URLs).
-- [ ] Commit del trabajo de DMG/docs.
+- [ ] Validar DMG y sesión real de Proxmox sobre el merge.
 
 ### Fase 1 — Archivos bidireccionales (P1)
 

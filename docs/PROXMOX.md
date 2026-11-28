@@ -1,6 +1,6 @@
 # Integración con Proxmox VE
 
-**Estado:** auditoría del 2026-11-28, commit `5374b9d`.  
+**Estado:** auditoría del 2026-11-28, commit `11c6d1a` (merge del stack de rrosson + fix de CA).  
 **Objetivo:** que abrir la consola de una VM desde el Mac sea tan fiable como desde la UI web,
 sin depender de descargar y abrir un `.vv` a mano.
 
