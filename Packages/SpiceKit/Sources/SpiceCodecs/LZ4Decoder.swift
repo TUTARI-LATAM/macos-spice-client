@@ -2,12 +2,19 @@
 /// `COMPRESSED_DATA` and `SPICE_IMAGE_TYPE_LZ4`. Written from the public LZ4 block
 /// format description; safe against hostile input.
 public enum LZ4Decoder {
+    /// Absolute ceiling for one LZ4 block (matches the largest decoded image).
+    static let maxUncompressedSize = 256 * 1024 * 1024
+
     public static func decompress(_ input: ArraySlice<UInt8>, uncompressedSize: Int) throws(CodecError) -> [UInt8] {
-        guard uncompressedSize >= 0, uncompressedSize <= 256 * 1024 * 1024 else {
+        guard uncompressedSize >= 0, uncompressedSize <= maxUncompressedSize else {
             throw .tooLarge(width: uncompressedSize, height: 1)
         }
         var output = [UInt8]()
-        output.reserveCapacity(uncompressedSize)
+        // `uncompressedSize` is a declared wire field. LZ4 expands by at most ~255 output
+        // bytes per input byte (one match-length byte adds up to 255 pixels), so a tiny
+        // hostile block cannot reserve a huge buffer up front (SEC-03); growth is still
+        // bounded by `uncompressedSize` during decoding.
+        output.reserveCapacity(min(uncompressedSize, input.count * 255 + 16))
         var i = input.startIndex
         let end = input.endIndex
 

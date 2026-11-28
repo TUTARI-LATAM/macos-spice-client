@@ -17,7 +17,11 @@ public enum LZ4ImageDecoder {
         }
         let total = width * height * bytesPerPixel
         var raw = [UInt8]()
-        raw.reserveCapacity(total)
+        // The descriptor declares the decoded size; do not reserve it before any bytes have
+        // been decoded. LZ4 expands by at most ~255:1, so an empty or tiny payload fails
+        // without ever allocating the declared image (SEC-03). Growth stays bounded by
+        // `total` inside `decompressAppending`.
+        raw.reserveCapacity(min(total, data.count * 255 + 16))
         var index = data.startIndex + 2
         while index < data.endIndex {
             guard data.endIndex - index >= 4 else { throw .truncated }

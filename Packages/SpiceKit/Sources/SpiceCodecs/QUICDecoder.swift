@@ -172,7 +172,11 @@ public enum QUICDecoder {
         }
 
         func run(height: Int) throws(CodecError) -> PixelBuffer {
-            var output = PixelBuffer(width: width, height: height, hasAlpha: kind == .rgba)
+            // The declared width/height is hostile input. Build the output as rows are
+            // actually decoded instead of allocating `width * height` up front, so a tiny
+            // or truncated stream that declares 64 Mi pixels cannot pin 256 MiB (SEC-03).
+            var pixels = [UInt32]()
+            pixels.reserveCapacity(min(width * height, 64 * 1024))
             for row in 0..<height {
                 // residual[-1] starts at 0 on the first row, then carries residual[0] of the row above.
                 for c in 0..<channelCount {
@@ -183,16 +187,17 @@ public enum QUICDecoder {
                 if kind == .rgba {
                     try decodeRow(first: row == 0, channels: 3..<4, state: &alphaState)
                 }
-                store(row: row, into: &output)
+                store(row: row, into: &pixels)
                 swap(&current, &previous)
             }
-            return output
+            return PixelBuffer(width: width, height: height, pixels: pixels, hasAlpha: kind == .rgba)
         }
 
-        private func store(row: Int, into output: inout PixelBuffer) {
+        private func store(row: Int, into pixels: inout [UInt32]) {
             let w = width
             let r = current, g = current + w, b = current + 2 * w
-            output.pixels.withUnsafeMutableBufferPointer { out in
+            pixels.append(contentsOf: repeatElement(UInt32(0), count: w))
+            pixels.withUnsafeMutableBufferPointer { out in
                 let base = row * w
                 switch kind {
                 case .rgb24, .rgb32:
