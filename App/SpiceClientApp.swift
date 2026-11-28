@@ -32,7 +32,11 @@ struct SpiceClientApp: App {
             }
             CommandMenu("Session") {
                 Button("Send Ctrl+Alt+Del") { SessionWindowManager.shared.keyController?.sendCtrlAltDelete() }
-                    .keyboardShortcut(.delete, modifiers: [.control, .option, .command])
+                    // SwiftUI's `.delete` is U+0008 (backspace), but the physical Delete key
+                    // reports U+007F to `charactersIgnoringModifiers`, which is what AppKit
+                    // matches menu key equivalents against. Declaring U+0008 made this
+                    // shortcut unreachable and sent a bare Delete to the guest instead (A01).
+                    .keyboardShortcut(KeyEquivalent("\u{7F}"), modifiers: [.control, .option, .command])
                 Button("Release Cursor") { SessionWindowManager.shared.keyController?.releaseCursor() }
                 Divider()
                 Button("Toggle Full Screen") { SessionWindowManager.shared.keyController?.toggleFullscreen() }
