@@ -1,12 +1,19 @@
-# Builds, tests and publishes a release when a version tag (e.g. 0.1.0) is pushed:
-#   git tag 0.1.0 && git push origin 0.1.0
+# Builds, tests and publishes a release when a version tag (e.g. 0.2.0) is pushed:
+#   git tag 0.2.0 && git push origin 0.2.0
 # Produces a universal (Apple silicon + Intel), ad-hoc signed app in a DMG, attaches it to a
 # GitHub release and points the Homebrew cask in Casks/ at it.
 # A tag with a suffix (0.2.0-beta.1) becomes a pre-release and leaves the cask alone.
 #
-# Workflow dispatch builds an existing tag manually: with dry_run (the default) it only
-# builds, signs and packages the DMG, without publishing a release or touching the cask.
-# dry_run=false republishes the release/cask for that tag (an explicit opt-in retry path).
+# Safety gates, in order: the tag commit must be on origin/main; the cask must already point at
+# this repository; an already-published release is only replaced with the explicit force input;
+# and the cask is updated only after the published DMG checksum has been verified.
+#
+# workflow_dispatch modes:
+#   - tag filled in: build that existing origin tag. dry_run (default true) only builds/packages;
+#     dry_run=false publishes it (force=true replaces an already-published release).
+#   - tag empty + version filled in: tagless dry-run. Builds the dispatched commit, labels the
+#     app/DMG with that version and runs the whole release job except publishing and the cask
+#     update. This rehearses the release before the first tag exists.
 name: Release
 
 on:
@@ -17,14 +24,23 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing version tag to build (e.g. 0.2.0). Must already exist on origin."
-        required: true
+        description: "Existing version tag to build. Leave empty for a tagless dry-run."
+        required: false
+        type: string
+      version:
+        description: "Version label for a tagless dry-run (e.g. 0.2.0); required when tag is empty."
+        required: false
         type: string
       dry_run:
-        description: "Build + package only (default). Set to false to publish the existing tag."
+        description: "Build + package only (default). Set false to publish an existing tag."
         required: false
         type: boolean
         default: true
+      force:
+        description: "Replace the assets of an already-published release (needs dry_run=false)."
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -41,11 +57,12 @@ jobs:
     # Override with the repository variable MACOS_RUNNER (a GitHub-hosted label such as
     # macos-26-xlarge) if needed; self-hosted runners are rejected by the first step.
     runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       # Only GitHub-hosted runners: a self-hosted runner picked via MACOS_RUNNER would run
       # untrusted code (pull requests) on a persistent machine.
       - name: Require a GitHub-hosted runner
+        timeout-minutes: 2
         if: runner.environment != 'github-hosted'
         run: |
           echo "::error::This workflow must run on a GitHub-hosted runner (got '${{ runner.environment }}')"
@@ -53,6 +70,7 @@ jobs:
 
       # Plain git instead of actions/checkout: the account only allows its own actions.
       - name: Check out
+        timeout-minutes: 5
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -65,42 +83,83 @@ jobs:
 
       - name: Resolve version
         id: version
+        timeout-minutes: 2
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
+          INPUT_VERSION: ${{ inputs.version }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_FORCE: ${{ inputs.force }}
         run: |
+          mode=tag
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            tag="$INPUT_TAG"
             dry_run="$INPUT_DRY_RUN"
+            force="$INPUT_FORCE"
             if [[ "$dry_run" != "true" && "$dry_run" != "false" ]]; then
               echo "::error::workflow_dispatch requires the dry_run input"
               exit 1
             fi
-            # dry_run=false is an explicit opt-in to publish the existing tag; the default
-            # (true) only builds and packages. The tag is validated/checked out below.
+            if [[ "$force" != "true" && "$force" != "false" ]]; then
+              force=false
+            fi
+            if [[ -n "$INPUT_TAG" ]]; then
+              tag="$INPUT_TAG"
+              version="$tag"
+              if [[ "$dry_run" == "true" && "$force" == "true" ]]; then
+                echo "::error::force=true only applies when publishing (dry_run=false)"
+                exit 1
+              fi
+            else
+              mode=ref
+              tag=""
+              version="$INPUT_VERSION"
+              force=false
+              if [[ "$dry_run" != "true" ]]; then
+                echo "::error::A tagless dispatch is dry-run only; push the version tag to publish"
+                exit 1
+              fi
+              if [[ -z "$version" ]]; then
+                echo "::error::A tagless dry-run needs the version input (e.g. 0.2.0)"
+                exit 1
+              fi
+            fi
           else
             tag="$REF_NAME"
+            version="$tag"
             dry_run=false
+            force=false
           fi
-          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::Tag '$tag' is not a version like 0.1.0 or 0.2.0-beta.1"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Version '$version' is not like 0.2.0 or 0.2.0-beta.1"
             exit 1
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$tag" >> "$GITHUB_OUTPUT"
-          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
-          if [[ "$tag" == *-* ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          # CFBundleVersion must be numeric: drop a pre-release suffix and use the tag, not the
+          # run number, so a rebuild of the same tag embeds the same version.
+          build_number="${version%%-*}"
+          if ! [[ "$build_number" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Cannot derive a numeric CFBundleVersion from '$version'"
+            exit 1
           fi
+          {
+            echo "mode=$mode"
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "build_number=$build_number"
+            echo "dry_run=$dry_run"
+            echo "force=$force"
+            if [[ "$version" == *-* ]]; then
+              echo "prerelease=true"
+            else
+              echo "prerelease=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
 
-      # A manual run has no tag reference of its own: build the commit the tag points at so
-      # the DMG always corresponds to the version written into it.
+      # A manual run has no tag reference of its own: build the commit the tag points at so the
+      # DMG always corresponds to the version written into it.
       - name: Check out the release tag
-        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 5
+        if: steps.version.outputs.mode == 'tag' && github.event_name == 'workflow_dispatch'
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
@@ -111,27 +170,78 @@ jobs:
           git fetch -q --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
           git checkout -q "refs/tags/$TAG"
 
+      # GitHub runs the workflow file from the tagged commit. Refuse tags that are not on main
+      # so an arbitrary/old commit cannot reach the publish or cask-update path.
+      - name: Require the tag commit to be on main
+        timeout-minutes: 10
+        if: steps.version.outputs.mode == 'tag'
+        run: |
+          git fetch -q --depth=2147483647 origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::Tag commit $(git rev-parse --short HEAD) is not on origin/main"
+            echo "::error::Release tags must point at a commit merged to main"
+            exit 1
+          fi
+          echo "Tag commit $(git rev-parse --short HEAD) is on origin/main"
+
+      # Fail before building or publishing if the cask would install another repository's DMG.
+      - name: Assert cask points at this repository
+        timeout-minutes: 5
+        if: steps.version.outputs.prerelease == 'false'
+        env:
+          REPO: ${{ github.repository }}
+        run: scripts/check-cask.sh "$REPO"
+
+      # Re-running a tag must not silently replace already-published bytes. Fail fast here, and
+      # check again inside the publish step in case the release appears mid-run.
+      - name: Refuse to replace a published release without force
+        timeout-minutes: 5
+        if: steps.version.outputs.dry_run != 'true' && steps.version.outputs.mode == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          FORCE: ${{ steps.version.outputs.force }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1 && [[ "$FORCE" != "true" ]]; then
+            echo "::error::Release '$TAG' is already published; refusing to replace its assets"
+            echo "::error::To replace it intentionally use Actions > Release > Run workflow with tag=$TAG, dry_run=false, force=true"
+            exit 1
+          fi
+
       - name: Select Xcode
+        timeout-minutes: 20
         run: |
           if [ -n "${{ vars.XCODE_PATH }}" ]; then sudo xcode-select -s "${{ vars.XCODE_PATH }}"; fi
+          # Xcode 26+ ships the Metal compiler as a separate component. A missing toolchain must
+          # fail here, not with a confusing error during the build.
+          xcodebuild -downloadComponent MetalToolchain
           xcodebuild -version
-          # Xcode 26+ ships the Metal compiler as a separate component.
-          xcodebuild -downloadComponent MetalToolchain || true
+          sw_vers
+          {
+            echo "### Toolchain"
+            echo '```'
+            xcodebuild -version
+            sw_vers
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test SpiceKit
+        timeout-minutes: 30
         working-directory: Packages/SpiceKit
         run: swift test
 
       - name: Build app
+        timeout-minutes: 50
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
         run: |
           set -o pipefail
           mkdir -p build
           xcodebuild -project SpiceClient.xcodeproj -scheme SpiceClient -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
-            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
             build 2>&1 | tee build/xcodebuild.log
           if grep -E '\.swift:[0-9]+:[0-9]+: warning' build/xcodebuild.log; then
@@ -139,7 +249,10 @@ jobs:
             exit 1
           fi
 
-      - name: Check signature and entitlements
+      - name: Check signature, version and architectures
+        timeout-minutes: 10
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           app="build/DerivedData/Build/Products/Release/$APP_NAME.app"
           codesign --verify --deep --strict --verbose=2 "$app"
@@ -148,16 +261,33 @@ jobs:
             echo "::error::Release build must not allow debugger attachment (get-task-allow)"
             exit 1
           fi
-          lipo -archs "$app/Contents/MacOS/$APP_NAME"
+          plist_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          if [ "$plist_version" != "$VERSION" ]; then
+            echo "::error::Built CFBundleShortVersionString '$plist_version' differs from tag '$VERSION'"
+            exit 1
+          fi
+          archs=$(lipo -archs "$app/Contents/MacOS/$APP_NAME")
+          echo "architectures: $archs"
+          for arch in arm64 x86_64; do
+            case " $archs " in
+              *" $arch "*) ;;
+              *)
+                echo "::error::Release app is missing the $arch slice (lipo: $archs)"
+                exit 1
+                ;;
+            esac
+          done
 
       - name: Make DMG
         id: dmg
+        timeout-minutes: 20
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
         run: |
           app="build/DerivedData/Build/Products/Release/$APP_NAME.app"
           output=$(scripts/make-dmg.sh --app "$app" --version "$VERSION" \
-            --build-number "$GITHUB_RUN_NUMBER" --output build)
+            --build-number "$BUILD_NUMBER" --output build)
           printf '%s\n' "$output"
           dmg=$(printf '%s\n' "$output" | sed -n 's/^dmg_path=//p' | tail -1)
           sha=$(printf '%s\n' "$output" | sed -n 's/^dmg_sha256=//p' | tail -1)
@@ -166,17 +296,24 @@ jobs:
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub release
-        if: steps.version.outputs.dry_run != 'true'
+        timeout-minutes: 10
+        if: steps.version.outputs.dry_run != 'true' && steps.version.outputs.mode == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          FORCE: ${{ steps.version.outputs.force }}
           DMG: ${{ steps.dmg.outputs.path }}
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
-            # Re-run for an existing release (e.g. the tag was moved): replace the files,
-            # keep the title and notes that may have been edited by hand.
+            if [[ "$FORCE" != "true" ]]; then
+              echo "::error::Release '$TAG' is already published; refusing to replace its assets"
+              echo "::error::To replace it intentionally use dry_run=false and force=true"
+              exit 1
+            fi
+            # Explicit opt-in: keep the title/notes and replace the files.
+            echo "Replacing the assets of existing release '$TAG' (force=true)"
             gh release upload "$TAG" "$DMG" "$DMG.sha256" --clobber
           else
             flags=()
@@ -187,7 +324,8 @@ jobs:
 
       # The cask must only ever point at bytes that are actually downloadable.
       - name: Verify published checksum
-        if: steps.version.outputs.dry_run != 'true'
+        timeout-minutes: 10
+        if: steps.version.outputs.dry_run != 'true' && steps.version.outputs.mode == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
@@ -202,49 +340,24 @@ jobs:
             exit 1
           fi
 
-      # A cask whose URL points anywhere but this repository would serve upstream bytes
-      # (and fail its checksum): assert the host/path before updating it.
-      - name: Assert cask points at this repository
-        if: steps.version.outputs.prerelease == 'false'
-        env:
-          REPO: ${{ github.repository }}
-        run: |
-          cask=Casks/macos-spice-client.rb
-          url=$(sed -n 's/^  url "\(.*\)"$/\1/p' "$cask")
-          homepage=$(sed -n 's/^  homepage "\(.*\)"$/\1/p' "$cask")
-          if [ -z "$url" ] || [ -z "$homepage" ]; then
-            echo "::error::Could not read url/homepage from $cask"
-            exit 1
-          fi
-          expected_url="https://github.com/$REPO/releases/download/#{version}/MacOS-Spice-Client-#{version}.dmg"
-          expected_homepage="https://github.com/$REPO"
-          if [ "$homepage" != "$expected_homepage" ]; then
-            echo "::error::Cask homepage '$homepage' must be '$expected_homepage'"
-            exit 1
-          fi
-          if [ "$url" != "$expected_url" ]; then
-            echo "::error::Cask URL '$url' must match the release asset for $REPO"
-            echo "::error::Expected '$expected_url'"
-            echo "::error::Refusing to update a cask that would install another repository's DMG"
-            exit 1
-          fi
-          echo "Cask URL matches $REPO: $url"
-
       - name: Update Homebrew cask
-        if: steps.version.outputs.prerelease == 'false' && steps.version.outputs.dry_run != 'true'
+        timeout-minutes: 10
+        if: steps.version.outputs.prerelease == 'false' && steps.version.outputs.dry_run != 'true' && steps.version.outputs.mode == 'tag'
         env:
           VERSION: ${{ steps.version.outputs.version }}
           SHA256: ${{ steps.dmg.outputs.sha256 }}
         run: |
           git fetch --depth=1 origin main
           git checkout -B main FETCH_HEAD
+          scripts/check-cask.sh "$GITHUB_REPOSITORY"
           cask=Casks/macos-spice-client.rb
-          sed -i '' -E -e "s/^  version \".*\"/  version \"$VERSION\"/" -e "s/^  sha256 .*/  sha256 \"$SHA256\"/" "$cask"
+          sed -i '' -E \
+            -e "s/^  version \".*\"/  version \"$VERSION\"/" \
+            -e "s/^  sha256 .*/  sha256 \"$SHA256\"/" \
+            -e "s/^# fork-release-status:.*/# fork-release-status: released $VERSION/" \
+            "$cask"
           grep -q "sha256 \"$SHA256\"" "$cask"
-          if ! grep -Fq "https://github.com/$GITHUB_REPOSITORY/releases/download/" "$cask"; then
-            echo "::error::Cask URL no longer points at $GITHUB_REPOSITORY"
-            exit 1
-          fi
+          scripts/check-cask.sh "$GITHUB_REPOSITORY"
           git diff --stat
           if git diff --quiet; then exit 0; fi
           git config user.name "github-actions[bot]"

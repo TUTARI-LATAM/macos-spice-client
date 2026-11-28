@@ -71,6 +71,10 @@ scripts/make-dmg.sh --output /tmp/dmg          # otro directorio de salida
 `--app` sirve para CI o para reempaquetar un build ya firmado. En ese modo se lee la versión de
 `CFBundleShortVersionString` si no se pasa `--version`.
 
+Sin `--version` el script **no** usa `git describe`: en local genera un DMG de desarrollo `0.0.0`
+(con aviso) y en CI falla directamente, para que un tag heredado del upstream (`0.1.0`/`0.1.1`)
+no nombre un build del fork como si fuera una release suya.
+
 ---
 
 ## 3. Verificar el DMG
@@ -110,38 +114,56 @@ git tag 0.2.0
 git push origin 0.2.0
 ```
 
-Hace:
+Hace, con estas guardas en orden:
 
-- tests del paquete;
-- build Release universal;
-- comprobación de warnings, firma y entitlements;
-- DMG + `.sha256`;
-- GitHub Release (pre-release si el tag tiene sufijo, p. ej. `0.2.0-beta.1`);
-- actualización del cask `Casks/macos-spice-client.rb` (solo releases estables), solo después de
-  comprobar que la `url`/`homepage` del cask apuntan a este repositorio (`$GITHUB_REPOSITORY`).
-  Si el cask siguiera apuntando a otro repo, el workflow falla antes de commitear el cask.
+1. El commit del tag debe estar en `origin/main`; un tag sobre una rama o commit no fusionado se
+   rechaza **antes** de construir ni publicar. (GitHub ejecuta el workflow del commit del tag: los
+   tags heredados del upstream se tratan aparte, ver el aviso al final de esta sección.)
+2. `scripts/check-cask.sh` exige que la `url`/`homepage` del cask apunten ya a
+   `$GITHUB_REPOSITORY`; si el cask fuera de otro repo, el workflow falla **antes** de publicar.
+3. Tests del paquete; build Release universal; warnings, firma, entitlements, versión embebida
+   (`CFBundleShortVersionString` = tag) y `lipo -archs` con `arm64` **y** `x86_64`.
+4. DMG + `.sha256`.
+5. GitHub Release (pre-release si el tag tiene sufijo, p. ej. `0.2.0-beta.1`).
+6. Verificación del checksum publicado y, solo en releases estables, actualización del cask
+   `Casks/macos-spice-client.rb` (incluido el marcador `fork-release-status`).
 
-También se puede lanzar a mano (**Actions › Release › Run workflow**) con:
+`CURRENT_PROJECT_VERSION` se deriva del tag (sin el sufijo de pre-release), no del número de
+ejecución. Re-ejecutar el workflow de un tag ya publicado **falla**: reemplazar sus assets exige
+un dispatch explícito con `dry_run: false` y `force: true`.
 
-- `tag`: un tag de versión que ya exista en `origin`;
-- `dry_run`: `true` por defecto. Un dispatch solo hace build + DMG + comprobaciones: no publica
-  release ni toca el cask. `dry_run: false` es un opt-in explícito para republicar el release y
-  el cask de ese tag (por ejemplo, si el push del tag ocurrió con Actions deshabilitado); el tag
-  debe existir ya en `origin` y el cask pasa por la guarda de URL.
+También se puede lanzar a mano (**Actions › Release › Run workflow**):
+
+- `tag`: un tag de versión que ya exista en `origin`. Con `dry_run: true` (por defecto) hace build
+  + DMG + comprobaciones: no publica release ni toca el cask.
+- `version`: solo para el **dry-run sin tag**. Deja `tag` vacío y pon `version: 0.2.0`: construye
+  el commit desde el que lanzas el workflow (debe estar en `main`), con ese `MARKETING_VERSION`,
+  y ejecuta el resto del job sin publicar nunca. Así se ensaya el release completo antes de que
+  exista el primer tag.
+- `dry_run`: `true` por defecto. Con un `tag` y `dry_run: false` publica ese tag (por ejemplo si
+  el push ocurrió con Actions deshabilitado).
+- `force`: `false` por defecto; solo aplica con `dry_run: false` y es el opt-in explícito para
+  reemplazar los assets de un release ya publicado.
 
 El workflow usa `MACOS_RUNNER` (por defecto `macos-26`) y `XCODE_PATH` (opcional) como variables
 del repositorio. Para builds estables, fijar ambos en lugar de depender del runner "latest".
 
 El workflow de CI (`.github/workflows/ci.yml`) tiene además un job manual `release-dmg` que hace
-un build Release arm64 y un DMG con `scripts/make-dmg.sh --skip-tests --archs arm64`, incluidas
-las comprobaciones de firma/entitlements del script. Tampoco publica nada; sirve para probar el
-camino de release sin crear un tag.
+un build Release arm64 y un DMG con `scripts/make-dmg.sh --skip-tests --archs arm64 --version
+0.0.0`, incluidas las comprobaciones de firma/entitlements del script. Tampoco publica nada;
+sirve para probar el camino de release sin crear un tag.
 
-> **Estado del fork (TUTARI-LATAM), a fecha de este cambio:** el repositorio todavía no tiene
-> tags ni releases. El cask ya apunta a `github.com/TUTARI-LATAM/...`, pero sus
-> `version`/`sha256` son marcadores de posición: `brew install` fallará hasta que se publique el
-> primer tag estable. Para el primer release falta además habilitar GitHub Actions en la
-> configuración del repositorio (los forks empiezan con Actions deshabilitado).
+> **Estado del fork (TUTARI-LATAM):** el repositorio todavía no tiene tags ni releases. El cask
+> ya apunta a `github.com/TUTARI-LATAM/...`, pero sus `version`/`sha256` son marcadores de
+> posición: `brew install` fallará hasta que se publique el primer tag estable. La API del
+> repositorio reporta GitHub Actions ya habilitado (revisión QA2); lo que falta es la primera
+> ejecución verde: el job `build` de CI, el smoke manual `release-dmg` y un dry-run de Release
+> sin tag.
+>
+> **Tags heredados:** los tags locales `0.1.0`/`0.1.1` del upstream apuntan a commits anteriores
+> al fork. Un `git push --tags` ejecutaría el workflow de release **de esos commits** (sin las
+> guardas actuales) y podría publicar código pre-fork como 0.1.x. Bórralos localmente o empuja
+> solo el tag nuevo (`git push origin X.Y.Z`); no uses `git push --tags`.
 
 ---
 
@@ -150,7 +172,8 @@ camino de release sin crear un tag.
 Recomendaciones prácticas:
 
 1. **Un tag = un binario.** No reconstruyas un tag antiguo y publiques otro DMG con el mismo
-   número. Si hay que corregir, sube `0.2.1`.
+   número. Si hay que corregir, sube `0.2.1`. Re-ejecutar el workflow de un tag publicado falla;
+   reemplazar assets exige `dry_run: false` + `force: true` y sigue cambiando los bytes.
 2. **Fija el toolchain.** Anota la versión de Xcode/macOS usada en las notas del release. Usa
    `XCODE_PATH` y un runner fijo (`macos-26`, no `macos-latest`).
 3. **Fija el commit.** El DMG debe corresponder a un commit identificable; el workflow parte del
@@ -217,8 +240,11 @@ build local.
 
 ## 8. Checklist antes de publicar
 
-- [ ] GitHub Actions está habilitado en la configuración del repositorio.
-- [ ] El workflow Release en modo `dry_run` (workflow_dispatch) termina en verde.
+- [x] GitHub Actions está habilitado (revisión QA2; confirmar en la primera ejecución).
+- [ ] CI `build` verde en `main`.
+- [ ] CI `release-dmg` (workflow_dispatch) verde: build Release + firma + DMG + `hdiutil verify`.
+- [ ] Release en dry-run sin tag (workflow_dispatch: `tag` vacío, `version` X.Y.Z) verde.
+- [ ] El tag `X.Y.Z` apunta a un commit de `main` y no es un tag heredado del upstream.
 - [ ] `scripts/make-dmg.sh --version X.Y.Z` termina sin warnings.
 - [ ] `shasum -a 256 -c …dmg.sha256` pasa.
 - [ ] `hdiutil verify` pasa.
