@@ -54,6 +54,19 @@ Separate-channel peers with no monitor-config support keep the legacy left-to-ri
 arrangement; explicit global positions are preserved when provided. Separate-channel
 peers reporting overlapping local origins cannot yet be resized automatically.
 
+Automatic triggers are the drawable-size change reported by each display view plus
+AppKit geometry signals for the session window: live resize and its end, moving the
+window to another screen (including a different backing scale) and display-arrangement
+changes. Every signal re-arms one ~300 ms debounced request, so a topology or
+authorization event that races the debounce window no longer drops the resize.
+Automatic requests are coalesced when the guest already reports the target size or when
+the identical complete set is already queued for the current topology; a rejected main
+channel admission clears that state so a later trigger retries. Session ▸ Resize Guest
+to Window is a one-shot manual fallback that bypasses that coalescing (it ignores the
+automatic preference but still requires vdagent). It stays harmless without an agent.
+Fullscreen remains a normal geometry trigger and secondary head windows keep their own
+drawable-size reports.
+
 Per-display topology authorization is invalidated in the wire reader before metadata
 is delivered to the app. Complete-set requests require current observations from every
 expected channel, a main-channel lifecycle/channel-set observation, and a UI-intent
@@ -70,6 +83,13 @@ configuration-before-surface, unplug, surface destruction, close/reoffer and sto
 Full-set regressions cover disabled/sparse slots, position capability gates, reflow,
 closed heads, simultaneous edits, initial-layout readiness, wire-to-UI callback lag,
 agent/channel replacement, token starvation and bounded request coalescing.
+`GuestResizeTests` adds hosted coverage for the new trigger path: geometry in points
+and Retina pixels (including a backing-scale change and odd widths), automatic/manual
+gating, AppKit window/screen notification wiring and observer removal, debounce
+coalescing, re-arm after a topology event, no duplicate request after the guest echo,
+manual force and retry after refused admission. A real guest agent applying the new
+resolution is still a live-only check, as is physically moving the window between
+monitors of different scale.
 The user accepted single- and two-virtual-monitor behavior on the tested deployment
 using build `0098d64`: both head windows displayed correctly, input worked, and resizing
 one preserved the other. Single-monitor checks also passed resizing, corner pointer

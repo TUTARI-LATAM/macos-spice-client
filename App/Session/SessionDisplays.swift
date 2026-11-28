@@ -27,6 +27,9 @@ final class SessionDisplays {
     private var expectedChannels: Set<UInt8>?
     private(set) var resizeRevision: UInt64 = 0
     private var requestedLayout: GuestMonitorLayout?
+    /// The complete set last admitted to the current agent. Automatic triggers that
+    /// produce the same set are coalesced until a topology/lifecycle event retires it.
+    private var lastQueuedLayout: GuestMonitorLayout?
     private var monitorConfigurationSupport: [UInt8: Bool] = [:]
     private let resizeIntentAuthority = MonitorResizeAuthority()
     private var resizeIntentAuthorization: MonitorResizeAuthorization?
@@ -196,10 +199,23 @@ final class SessionDisplays {
     func invalidateResizeIntent() {
         resizeRevision &+= 1
         requestedLayout = nil
+        lastQueuedLayout = nil
         retirePendingResize()
     }
 
     func retirePendingResize() { resizeIntentAuthorization = resizeIntentAuthority.advance() }
+
+    /// Records that the main channel accepted this complete set for the current agent.
+    /// Identical automatic requests are then coalesced instead of re-sent.
+    func markResizeRequestQueued(_ layout: GuestMonitorLayout) {
+        lastQueuedLayout = layout
+    }
+
+    /// The main channel refused admission (agent gone or no tokens): let a later trigger
+    /// retry the same size instead of treating it as already requested.
+    func resizeRequestRejected(_ layout: GuestMonitorLayout) {
+        if requestedLayout == layout { requestedLayout = nil }
+    }
 
     func setMonitorConfigurationSupport(channel: UInt8, supported: Bool) {
         monitorConfigurationSupport[channel] = supported
@@ -219,7 +235,13 @@ final class SessionDisplays {
 
     /// Keeps the complete known set, including disabled and closed-window heads.
     /// Unknown peers/layouts refuse the request instead of disabling unseen heads.
-    func prepareResize(of view: RemoteDisplayView, width: Int, height: Int) -> GuestMonitorLayout? {
+    ///
+    /// Automatic requests (`force == false`) return `nil` when the guest already matches
+    /// the target or when the identical complete set is already queued for this topology,
+    /// so repeated AppKit geometry notifications cannot spam the agent. The manual
+    /// fallback (`force == true`) always produces a fresh authorized set.
+    func prepareResize(of view: RemoteDisplayView, width: Int, height: Int,
+                       force: Bool = false) -> GuestMonitorLayout? {
         guard !stopped, view.acceptsGuestInput, (2...16_384).contains(width), (1...16_384).contains(height),
               resizeAuthorizations != nil,
               let expectedChannels, !expectedChannels.isEmpty, expectedChannels.contains(0),
@@ -260,6 +282,12 @@ final class SessionDisplays {
         guard let known = GuestMonitorLayout(monitors),
               let resized = (requestedLayout ?? known).resizing(id: target, width: UInt32(width & ~1), height: UInt32(height)),
               fitsSurfaceBudgets(resized, channels: expectedChannels) else { return nil }
+        if !force {
+            // The guest already reports the target size: nothing to ask for.
+            if resized == known { return nil }
+            // The same complete set is already queued for the current agent.
+            if let lastQueuedLayout, resized == lastQueuedLayout { return nil }
+        }
         requestedLayout = resized
         retirePendingResize()
         return resized
