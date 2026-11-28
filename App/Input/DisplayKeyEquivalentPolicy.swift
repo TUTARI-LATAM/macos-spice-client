@@ -3,25 +3,33 @@ import Carbon.HIToolbox
 /// What the guest display does with a key-down event AppKit routed to it while the display
 /// was the window's first responder.
 enum DisplayKeyRoute: Equatable, Sendable {
-    /// The app owns the chord (it was performed by the main menu, or macOS reserves it):
-    /// never send it to the guest.
+    /// The live main menu performed the app command for this chord: never send it to the
+    /// guest.
     case app
     /// Ctrl/Option chords, and Command chords the app does not declare, are guest input.
     case guest
-    /// Command forwarding is disabled for this session: hand the event back to AppKit.
+    /// Hand the event back to AppKit without probing the menu.
     case appKit
 }
 
 /// Decides whether a key-down event belongs to the Mac or to the guest (A01).
 ///
-/// `RemoteDisplayView` cannot forward every Command chord blindly: the app declares its own
-/// key equivalents (Settings, Open Connection File, Virtual Machines, full screen, secure
-/// attention, Help) and macOS reserves others. The caller asks the live main menu whether it
-/// performed the event and passes the answer in as `menuHandled`, so this policy never has to
-/// duplicate the menu's key-equivalent list (and cannot drift from it when commands change).
+/// In an active app the key window's `performKeyEquivalent` chain runs before the main menu,
+/// so `RemoteDisplayView` is the first place a Command chord can be intercepted. It must not
+/// forward the app's own shortcuts blindly: the app declares key equivalents (Settings, Open
+/// Connection File, Virtual Machines, full screen, secure attention, Help) and macOS reserves
+/// others. The caller asks the live main menu whether it performed the event and passes the
+/// answer in as `menuHandled`, so this policy never duplicates the menu's key-equivalent list
+/// and cannot drift from it when commands change.
+///
+/// Reserved chords (⌘Q/W/H/Tab/Space and the Help shortcut ⇧⌘?) are different: they are never
+/// probed in the menu. Help is deliberately kept local by `ClientHelpShortcut`'s event
+/// monitor (AGENTS.md §13), and the view must return `false` for it so that contract — and
+/// `ClientHelpTests` — keep working. Returning `false` also lets AppKit offer the event to the
+/// menu normally.
 struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
-    /// Command chords the app owns even when AppKit cannot run a menu item for them at this
-    /// moment: Quit, Close, Hide, Tab and Space.
+    /// Command chords that stay with macOS or the window even when the app menu has no
+    /// (enabled) item for them: Quit, Close, Hide, Tab and Space.
     static let reservedCommandKeyCodes: Set<UInt16> = [
         UInt16(kVK_ANSI_Q), UInt16(kVK_ANSI_W), UInt16(kVK_ANSI_H), UInt16(kVK_Tab), UInt16(kVK_Space),
     ]
@@ -29,7 +37,23 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
     /// The user's setting: forward Command chords to the guest as the Windows/Super key.
     var sendsCommandToGuest: Bool
 
-    /// Classifies the event.
+    /// Whether the chord is macOS/window-reserved, or the Help shortcut that is kept local.
+    func isReservedCommandChord(keyCode: UInt16, charactersIgnoringModifiers: String?) -> Bool {
+        Self.reservedCommandKeyCodes.contains(keyCode) || charactersIgnoringModifiers == "?"
+    }
+
+    /// Whether the event must go straight back to AppKit: command forwarding is disabled, or
+    /// the chord is reserved. In both cases the main menu must not be probed (the Help
+    /// shortcut is consumed by a local event monitor before the menu would see it).
+    func defersToAppKitBeforeMenu(command: Bool, keyCode: UInt16,
+                                  charactersIgnoringModifiers: String?) -> Bool {
+        guard command else { return false }
+        guard sendsCommandToGuest else { return true }
+        return isReservedCommandChord(keyCode: keyCode, charactersIgnoringModifiers: charactersIgnoringModifiers)
+    }
+
+    /// Classifies the event. Reserved chords win over `menuHandled`: even if a menu item could
+    /// resolve Help, the display returns it to AppKit instead of performing it here.
     ///
     /// - Parameters:
     ///   - command: The event carries the Command modifier.
@@ -44,11 +68,9 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
             return .guest
         }
         guard sendsCommandToGuest else { return .appKit }
-        if menuHandled { return .app }
-        // Help's ⇧⌘? stays local even if no menu item currently resolves it.
-        if Self.reservedCommandKeyCodes.contains(keyCode) || charactersIgnoringModifiers == "?" {
+        if isReservedCommandChord(keyCode: keyCode, charactersIgnoringModifiers: charactersIgnoringModifiers) {
             return .appKit
         }
-        return .guest
+        return menuHandled ? .app : .guest
     }
 }

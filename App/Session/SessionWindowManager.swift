@@ -156,11 +156,12 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
     /// window keeps its place, size and full-screen state.
     func replace(_ old: SessionController, with profile: ConnectionProfile, context: ReconnectContext) {
         guard let entry = windows[old.id] else { return }
-        // Last line of defence: a reconnect that weakens the transport must never reach the
-        // window, whichever caller resolved its profile. `requirePreservedEncryption` ends
-        // the old session with the visible security error instead of connecting.
+        // Last line of defence: a reconnect that weakens the transport or drops the pinned
+        // certificate identity must never reach the window, whichever caller resolved its
+        // profile. `requirePreservedEncryption` ends the old session with the visible
+        // security error instead of connecting.
         guard old.requirePreservedEncryption(for: profile) else {
-            log.error("refused a reconnect profile that would weaken transport encryption")
+            log.error("refused a reconnect profile that would weaken session protection")
             return
         }
         let window = entry.window

@@ -337,7 +337,8 @@ final class SessionController: RemoteDisplayViewDelegate {
                 // No await may separate this check from the same-window handoff.
                 try ticket.validate()
                 next = ticket.profile
-                // A broker metadata change must not silently weaken an encrypted session.
+                // A broker metadata change must not silently weaken encryption or drop the
+                // pinned certificate identity.
                 guard TransportSecurity.preservesEncryption(from: profile, to: next) else {
                     throw RavadaBrokerError.portalRequired
                 }
@@ -379,27 +380,27 @@ final class SessionController: RemoteDisplayViewDelegate {
         SessionWindowManager.shared.replace(self, with: next, context: context)
     }
 
-    /// Enforces the rule that a reconnect never weakens the transport of the session it
-    /// replaces (A02). ``SessionWindowManager/replace(_:with:context:)`` checks it again
-    /// before swapping the window's controller, so no reconnect path can skip it.
+    /// Enforces the rule that a reconnect never weakens the protection of the session it
+    /// replaces (A02): transport encryption/`secure-channels` and the pinned certificate
+    /// identity (`ca`, `host-subject`). ``SessionWindowManager/replace(_:with:context:)``
+    /// checks it again before swapping the window's controller, so no reconnect path can skip
+    /// it.
     ///
     /// - Parameter next: The profile a reconnect would use.
     /// - Returns: `true` when `next` protects at least as much as the current session. When it
-    ///   does not, the session ends with a user-visible
-    ///   ``ReconnectSecurityError/encryptionWouldBeWeakened`` error and the caller must not
-    ///   connect.
+    ///   does not, the session ends with the matching user-visible ``ReconnectSecurityError``
+    ///   and the caller must not connect.
     @discardableResult
     func requirePreservedEncryption(for next: ConnectionProfile) -> Bool {
-        guard TransportSecurity.preservesEncryption(from: profile, to: next) else {
-            let error = ReconnectSecurityError.encryptionWouldBeWeakened
-            let message = error.errorDescription ?? String(localized: "The session was not reconnected.")
-            lastFailureMessage = message
-            endKind = .failed
-            phase = .ended(message)
-            announce(String(localized: "Connection to \(title) ended. \(message)"))
-            return false
+        guard let failure = TransportSecurity.protectionFailure(from: profile, to: next) else {
+            return true
         }
-        return true
+        let message = failure.errorDescription ?? String(localized: "The session was not reconnected.")
+        lastFailureMessage = message
+        endKind = .failed
+        phase = .ended(message)
+        announce(String(localized: "Connection to \(title) ended. \(message)"))
+        return false
     }
 
     /// What to bring back after reconnecting: shared devices, discs, card, microphone.
