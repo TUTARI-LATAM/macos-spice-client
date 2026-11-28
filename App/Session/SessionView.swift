@@ -33,6 +33,14 @@ struct SessionView: View {
             }
         }
         .frame(minWidth: 320, minHeight: 240)
+        // Apply resize/Retina preferences as soon as they change instead of waiting for
+        // the next window, agent or topology event (QA3-04).
+        .onChange(of: controller.sessionSettings.resizeGuestWithWindow) { _, _ in
+            controller.sessionPreferencesDidChange()
+        }
+        .onChange(of: controller.sessionSettings.useRetinaResolution) { _, _ in
+            controller.sessionPreferencesDidChange()
+        }
         .alert("USB", isPresented: Binding(
             get: { controller.usb.errorMessage != nil },
             set: { if !$0 { controller.usb.errorMessage = nil } }

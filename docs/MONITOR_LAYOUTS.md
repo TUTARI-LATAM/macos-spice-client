@@ -54,18 +54,23 @@ Separate-channel peers with no monitor-config support keep the legacy left-to-ri
 arrangement; explicit global positions are preserved when provided. Separate-channel
 peers reporting overlapping local origins cannot yet be resized automatically.
 
-Automatic triggers are the drawable-size change reported by each display view plus
-AppKit geometry signals for the session window: live resize and its end, moving the
-window to another screen (including a different backing scale) and display-arrangement
-changes. Every signal re-arms one ~300 ms debounced request, so a topology or
-authorization event that races the debounce window no longer drops the resize.
-Automatic requests are coalesced when the guest already reports the target size or when
-the identical complete set is already queued for the current topology; a rejected main
-channel admission clears that state so a later trigger retries. Session ▸ Resize Guest
-to Window is a one-shot manual fallback that bypasses that coalescing (it ignores the
-automatic preference but still requires vdagent). It stays harmless without an agent.
-Fullscreen remains a normal geometry trigger and secondary head windows keep their own
-drawable-size reports.
+Automatic triggers are the drawable-size change reported by each display view, AppKit
+geometry signals for the session window (live resize and its end, moving the window to
+another screen including a different backing scale, display-arrangement changes) and a
+change to the effective "resize guest to window"/Retina preferences while the session is
+open. Every trigger re-arms one ~300 ms debounced request, so a topology or authorization
+event that races the debounce window no longer drops the resize. Automatic requests are
+coalesced when the guest already reports the target size or when the identical complete
+set is already queued for the observed topology; a repeated metadata event or a bare
+authorization notification keeps that suppression, while an actual topology change (or a
+refused main-channel admission) retires it so a later trigger retries. Session ▸ Resize
+Guest to Window is a one-shot manual fallback for the display of the key session window:
+the session window targets its primary head, a secondary head window targets that head,
+and any other key window falls back to the primary head. It bypasses the automatic
+coalescing and preference (but still requires vdagent), is harmless without an agent, and
+only reports a guest failure when a request was actually attempted and refused -- a local
+skip is silent. Fullscreen remains a normal geometry trigger and secondary head windows
+keep their own drawable-size reports.
 
 Per-display topology authorization is invalidated in the wire reader before metadata
 is delivered to the app. Complete-set requests require current observations from every
@@ -85,8 +90,10 @@ closed heads, simultaneous edits, initial-layout readiness, wire-to-UI callback 
 agent/channel replacement, token starvation and bounded request coalescing.
 `GuestResizeTests` adds hosted coverage for the new trigger path: geometry in points
 and Retina pixels (including a backing-scale change and odd widths), automatic/manual
-gating, AppKit window/screen notification wiring and observer removal, debounce
-coalescing, re-arm after a topology event, no duplicate request after the guest echo,
+gating, immediate application of preference changes, key-window/head target selection,
+local-skip versus refused-admission classification, AppKit window/screen notification
+wiring and observer removal, debounce coalescing, re-arm after a topology event, no
+duplicate request after the guest echo or an unchanged metadata/authorization event,
 manual force and retry after refused admission. A real guest agent applying the new
 resolution is still a live-only check, as is physically moving the window between
 monitors of different scale.

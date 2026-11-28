@@ -80,8 +80,12 @@ struct GuestResizeTests {
         #expect(displays.prepareResize(of: primary, width: 640, height: 480, force: true) != nil,
                 "the manual fallback always re-sends")
 
-        // A rejected admission must allow the same size to be retried.
+        // Repeating the same metadata does not retire the queued set (QA3-06).
         controller.handle(.monitorsConfig([head(0)]))
+        #expect(displays.prepareResize(of: primary, width: 640, height: 480) == nil)
+
+        // A real topology change retires it, and a rejected admission allows a retry.
+        controller.handle(.monitorsConfig([head(0, width: 6, height: 4)]))
         let retry = try #require(displays.prepareResize(of: primary, width: 640, height: 480))
         displays.resizeRequestRejected(retry)
         #expect(displays.prepareResize(of: primary, width: 640, height: 480) != nil)
@@ -190,6 +194,123 @@ struct GuestResizeTests {
         #expect(log.layouts.last?.monitors == [GuestMonitor(id: 0, width: 800, height: 600, x: 0, y: 0)])
     }
 
+    // MARK: Preference changes (QA3-04)
+
+    @Test func changingResizePreferencesAppliesImmediately() async throws {
+        let log = ResizeRequestLog()
+        let controller = makeReadyController(log: log, automatic: false)
+        defer { controller.stop() }
+        let settings = controller.sessionSettings
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(log.layouts.isEmpty, "automatic resizing is off at connect")
+
+        // Enabling the preference mid-session applies without a geometry event.
+        settings.resizeGuestWithWindow = true
+        controller.sessionPreferencesDidChange()
+        await waitUntil { log.layouts.count == 1 }
+        #expect(log.layouts.count == 1)
+        #expect(log.layouts.first?.monitors == [GuestMonitor(id: 0, width: 640, height: 480, x: 0, y: 0)])
+
+        // Switching to Retina mode immediately re-targets to device pixels.
+        settings.useRetinaResolution = true
+        controller.sessionPreferencesDidChange()
+        await waitUntil { log.layouts.count == 2 }
+        #expect(log.layouts.count == 2)
+        #expect(log.layouts.last?.monitors == [GuestMonitor(id: 0, width: 1280, height: 960, x: 0, y: 0)])
+
+        // Turning it off cancels the automatic path and sends nothing by itself.
+        settings.resizeGuestWithWindow = false
+        controller.sessionPreferencesDidChange()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(log.layouts.count == 2)
+    }
+
+    // MARK: Manual target and attempt classification (QA3-05)
+
+    @Test func manualResizeTargetsTheKeyHeadAndClassifiesNoOps() async throws {
+        let log = ResizeRequestLog()
+        let controller = makeDisplayController(log: log)
+        defer { controller.stop() }
+        let primary = try #require(controller.displayView)
+        let displays = try #require(controller.displays)
+        displays.setMainAuthorization(MonitorResizeAuthority().advance())
+        displays.expectChannels([0])
+        displays.setMonitorConfigurationSupport(channel: 0, supported: true)
+        controller.handle(.topologyAuthorization(MonitorResizeAuthority().advance()))
+        controller.handle(.primarySurfaceCreated(surfaceID: 0, width: 8, height: 4))
+        controller.handle(.monitorsConfig([head(0), head(1, x: 4)]))
+        let secondary = try #require(displays.windows[.init(channel: 0, head: 1)])
+        primary.setFrameSize(NSSize(width: 640, height: 480))
+        secondary.view.setFrameSize(NSSize(width: 320, height: 240))
+
+        // Key-window resolution: session window -> primary head, head window -> that head.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        controller.window = window
+        defer { window.close() }
+        #expect(controller.displayView(forKeyWindow: window) === primary)
+        #expect(controller.displayView(forKeyWindow: secondary.window) === secondary.view)
+        #expect(controller.displayView(forKeyWindow: nil) === primary)
+        let unrelated = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
+        unrelated.isReleasedWhenClosed = false
+        defer { unrelated.close() }
+        #expect(controller.displayView(forKeyWindow: unrelated) === primary)
+
+        controller.handle(.state(.connected))
+        controller.handle(.agentConnected(true))
+
+        // A manual request from a secondary head resizes that head, not the primary.
+        let secondaryAttempt = await controller.performResizeToWindow(view: secondary.view)
+        #expect(secondaryAttempt == .queued)
+        #expect(log.layouts.last?.monitors == [GuestMonitor(id: 0, width: 4, height: 4, x: 0, y: 0),
+                                              GuestMonitor(id: 1, width: 320, height: 240, x: 4, y: 0)])
+        // Manual force still targets the primary when asked, keeping the other head.
+        let primaryAttempt = await controller.performResizeToWindow(view: primary)
+        #expect(primaryAttempt == .queued)
+        #expect(log.layouts.last?.monitors == [GuestMonitor(id: 0, width: 640, height: 480, x: 0, y: 0),
+                                              GuestMonitor(id: 1, width: 320, height: 240, x: 640, y: 0)])
+
+        // A local skip is not reported as a guest rejection; only a refused admission is.
+        let fresh = makeDisplayController(log: ResizeRequestLog())
+        defer { fresh.stop() }
+        let freshView = try #require(fresh.displayView)
+        fresh.handle(.state(.connected))
+        fresh.handle(.agentConnected(true))
+        let skipped = await fresh.performResizeToWindow(view: freshView)
+        #expect(skipped == .skipped)
+
+        log.accepts = false
+        let rejected = await controller.performResizeToWindow(view: primary)
+        #expect(rejected == .rejected)
+    }
+
+    // MARK: Topology identity (QA3-06)
+
+    @Test func unchangedTopologyEventsDoNotResendTheIdenticalSet() async throws {
+        let log = ResizeRequestLog()
+        let controller = makeReadyController(log: log)
+        defer { controller.stop() }
+
+        await waitUntil { log.layouts.count == 1 }
+        #expect(log.layouts.count == 1)
+
+        // A bare authorization advance and a repeated identical MONITORS_CONFIG do not
+        // change which monitors the complete set describes: no duplicate request.
+        controller.handle(.topologyAuthorization(MonitorResizeAuthority().advance()))
+        controller.handle(.monitorsConfig([head(0)]))
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(log.layouts.count == 1)
+
+        // A real topology change still allows a fresh request.
+        controller.handle(.topologyAuthorization(MonitorResizeAuthority().advance()))
+        controller.handle(.monitorsConfig([head(0, width: 6, height: 4)]))
+        await waitUntil { log.layouts.count == 2 }
+        #expect(log.layouts.count == 2)
+        #expect(log.layouts.last?.monitors == [GuestMonitor(id: 0, width: 640, height: 480, x: 0, y: 0)])
+    }
+
     // MARK: AppKit notifications
 
     @Test func windowAndScreenNotificationsReportGeometryAndStopRemovesObservers() throws {
@@ -242,9 +363,9 @@ struct GuestResizeTests {
         controller.handle(.primarySurfaceCreated(surfaceID: 0, width: surfaceWidth, height: surfaceHeight))
     }
 
-    private func makeReadyController(log: ResizeRequestLog) -> SessionController {
+    private func makeReadyController(log: ResizeRequestLog, automatic: Bool = true) -> SessionController {
         let settings = AppSettings(persistChanges: false)
-        settings.resizeGuestWithWindow = true
+        settings.resizeGuestWithWindow = automatic
         settings.useRetinaResolution = false
         let controller = SessionController(
             profile: ConnectionProfile(host: "display.example.invalid"),
@@ -263,6 +384,18 @@ struct GuestResizeTests {
         controller.handle(.state(.connected))
         controller.handle(.agentConnected(true))
         return controller
+    }
+
+    /// Automatic resizing off, but with an injected request log for manual attempts.
+    private func makeDisplayController(log: ResizeRequestLog) -> SessionController {
+        let settings = AppSettings(persistChanges: false)
+        settings.resizeGuestWithWindow = false
+        return SessionController(
+            profile: ConnectionProfile(host: "display.example.invalid"),
+            settings: settings,
+            resizeRequestPerformer: { layout, authorizations in
+                await log.perform(layout, authorizations: authorizations)
+            })
     }
 
     private func head(_ id: UInt32, width: UInt32 = 4, height: UInt32 = 4, x: UInt32 = 0) -> MonitorHead {

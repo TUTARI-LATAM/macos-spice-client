@@ -24,8 +24,19 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
         return controller(for: key)
     }
 
+    /// Resolves the session owning a window. Additional display heads (they belong to a
+    /// session's `SessionDisplays`, not to their own controller) resolve to their session
+    /// so menu commands such as Resize Guest to Window work from a secondary head (QA3-05).
     func controller(for window: NSWindow) -> SessionController? {
-        windows.values.first { $0.window === window }?.controller
+        if let direct = windows.values.first(where: { $0.window === window })?.controller {
+            return direct
+        }
+        for entry in windows.values {
+            if entry.controller.displays?.windows.values.contains(where: { $0.window === window }) == true {
+                return entry.controller
+            }
+        }
+        return nil
     }
 
     // MARK: Opening files
