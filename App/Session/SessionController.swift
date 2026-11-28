@@ -61,6 +61,10 @@ final class SessionController: RemoteDisplayViewDelegate {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var resizeTask: Task<Void, Never>?
     @ObservationIgnored private var agentResizeEpoch: UInt64 = 0
+    /// Debounce interval for automatic triggers; injectable for hosted tests.
+    @ObservationIgnored private let resizeDebounce: Duration
+    /// Agent message admission for one prepared complete set; injectable for hosted tests.
+    @ObservationIgnored private let resizeRequestPerformer: @MainActor (GuestMonitorLayout, [MonitorResizeAuthorization]) async -> Bool
     @ObservationIgnored private(set) var displays: SessionDisplays?
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private let log = Logger(subsystem: "com.pawelwiecaszek.spiceclient", category: "session")
@@ -77,6 +81,8 @@ final class SessionController: RemoteDisplayViewDelegate {
 
     init(profile: ConnectionProfile, settings: AppSettings = .shared, reconnect: ReconnectContext? = nil,
          origin: SessionOrigin? = nil, recovery: SessionRecoveryEnvironment = .live,
+         resizeDebounce: Duration = .milliseconds(300),
+         resizeRequestPerformer: (@MainActor (GuestMonitorLayout, [MonitorResizeAuthorization]) async -> Bool)? = nil,
          ravadaReconnect: @escaping @MainActor (RavadaSessionOrigin) async throws -> RavadaReconnectTicket = {
              try await MainWindowController.shared.reconnectProfile(for: $0)
          }) {
@@ -92,6 +98,10 @@ final class SessionController: RemoteDisplayViewDelegate {
         self.vmRef = resolvedOrigin.proxmoxReference
         let session = SpiceSession(profile: profile)
         self.session = session
+        self.resizeDebounce = resizeDebounce
+        self.resizeRequestPerformer = resizeRequestPerformer ?? { layout, authorizations in
+            await session.requestGuestMonitorLayout(layout, authorizations: authorizations)
+        }
         self.usb = USBController(session: session, profile: profile)
         self.smartcard = SmartcardController(session: session, usb: usb)
         self.clipboard = ClipboardController(session: session, settings: settings)
@@ -453,7 +463,9 @@ final class SessionController: RemoteDisplayViewDelegate {
             session.send(.capsLock(NSEvent.modifierFlags.contains(.capsLock)))
             if reconnect != nil { announce(String(localized: "Reconnected to \(title)")) }
             restoreCarryOver()
+            scheduleGuestResize()
         case .state(.disconnected(let failure)):
+            resizeTask?.cancel()
             displays?.stop()
             sessionEnded(failure)
         case .state(.idle):
@@ -462,14 +474,14 @@ final class SessionController: RemoteDisplayViewDelegate {
             clientMouseMode = mode.contains(.client)
             displays?.setMouseMode(clientMouseMode)
         case .displayChannels(let channels):
-            resizeTask?.cancel()
             displays?.expectChannels(channels)
+            scheduleGuestResize()
         case .monitorResizeAuthorization(let authorization):
-            resizeTask?.cancel()
             displays?.setMainAuthorization(authorization)
+            scheduleGuestResize()
         case .displayMonitorConfiguration(let channel, let supported):
-            resizeTask?.cancel()
             displays?.setMonitorConfigurationSupport(channel: channel, supported: supported)
+            scheduleGuestResize()
         case .agentConnected(let connected):
             resizeTask?.cancel()
             agentResizeEpoch &+= 1
@@ -490,8 +502,12 @@ final class SessionController: RemoteDisplayViewDelegate {
     func handle(_ event: DisplayEvent) {
         defer { if case .update = event { session.displayCredit.consumed() } }
         displays?.handle(event, channel: 0)
-        if case .update = event { } else { resizeTask?.cancel() }
-        if case .primarySurfaceCreated = event { scheduleGuestResize() }
+        // Topology, authorization, surface and monitor-configuration changes retire the
+        // previous intent. Re-arm instead of only cancelling: an event that raced the
+        // debounce window must not silently drop the resize (the startup resize and the
+        // frame after a resolution change were lost this way).
+        if case .update = event { return }
+        scheduleGuestResize()
     }
 
     func handle(_ event: SecondaryDisplayEvent) {
@@ -502,8 +518,8 @@ final class SessionController: RemoteDisplayViewDelegate {
             }
         }
         displays?.handle(event.event, channel: id)
-        if case .update = event.event { } else { resizeTask?.cancel() }
-        if case .primarySurfaceCreated = event.event { scheduleGuestResize() }
+        if case .update = event.event { return }
+        scheduleGuestResize()
     }
 
     private func handle(_ event: CursorEvent) { displays?.handle(event) }
@@ -553,28 +569,65 @@ final class SessionController: RemoteDisplayViewDelegate {
 
     // MARK: Window / guest size
 
+    /// Session ▸ Resize Guest to Window: one explicit fallback request for when the guest
+    /// agent or the server did not follow an automatic resize. Harmless without vdagent.
+    func resizeGuestToWindow() {
+        guard GuestResizePolicy.allowsManual(isConnected: phase == .connected, agentConnected: agentConnected),
+              let view = displayView else {
+            announce(String(localized: "The display can’t be resized until the guest is connected and its agent is running."))
+            return
+        }
+        resizeTask?.cancel()
+        resizeTask = Task { [weak self] in
+            guard let self else { return }
+            let queued = await self.requestGuestResize(view: view, force: true)
+            if !queued, !Task.isCancelled {
+                self.announce(String(localized: "The guest didn’t accept a display resize. Try again when it finishes starting."))
+            }
+        }
+    }
+
     /// Debounced (~300 ms) request for the guest to match the window size (needs vdagent).
+    /// Every AppKit/drawable trigger goes through here, so duplicates coalesce.
     private func scheduleGuestResize(view resizedView: RemoteDisplayView? = nil) {
-        guard settings.resizeGuestWithWindow, agentConnected, phase == .connected,
+        guard GuestResizePolicy.allowsAutomatic(isConnected: phase == .connected,
+                                                agentConnected: agentConnected,
+                                                settingEnabled: settings.resizeGuestWithWindow),
               let view = resizedView ?? displayView, let displays else { return }
         resizeTask?.cancel()
         displays.retirePendingResize()
-        let session = self.session
         let revision = displays.resizeRevision
         let agentEpoch = agentResizeEpoch
-        let retina = settings.useRetinaResolution
+        let delay = resizeDebounce
         resizeTask = Task { [weak self, weak view] in
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard !Task.isCancelled, let self, let view, self.phase == .connected,
                   self.agentConnected, self.agentResizeEpoch == agentEpoch,
                   self.displays?.resizeRevision == revision else { return }
-            let scale = retina ? (view.window?.backingScaleFactor ?? 2) : 1
-            let width = view.bounds.width * scale, height = view.bounds.height * scale
-            guard width.isFinite, height.isFinite, (2...16_384).contains(width), (1...16_384).contains(height),
-                  let layout = self.displays?.prepareResize(of: view, width: Int(width), height: Int(height)),
-                  let authorizations = self.displays?.resizeAuthorizations else { return }
-            _ = await session.requestGuestMonitorLayout(layout, authorizations: authorizations)
+            _ = await self.requestGuestResize(view: view, force: false)
         }
+    }
+
+    /// Geometry, authorization and agent admission for one resize attempt.
+    /// - Parameter force: Manual fallback; bypasses the "already matches" and "already
+    ///   queued" coalescing that keeps automatic geometry spam away from the agent.
+    /// - Returns: `true` when the main channel accepted the complete set for this agent.
+    private func requestGuestResize(view: RemoteDisplayView, force: Bool) async -> Bool {
+        guard let displays, phase == .connected, agentConnected else { return false }
+        let scale = view.window?.backingScaleFactor ?? 2
+        guard let target = GuestResizeGeometry.target(viewSize: view.bounds.size, backingScale: scale,
+                                                      retina: settings.useRetinaResolution),
+              let layout = displays.prepareResize(of: view, width: target.width, height: target.height, force: force),
+              let authorizations = displays.resizeAuthorizations else { return false }
+        let queued = await resizeRequestPerformer(layout, authorizations)
+        if queued {
+            displays.markResizeRequestQueued(layout)
+            log.debug("guest resize queued: \(target.width, privacy: .public)x\(target.height, privacy: .public)")
+        } else {
+            displays.resizeRequestRejected(layout)
+            log.debug("guest resize refused by the main channel")
+        }
+        return queued
     }
 
     /// Sizes the window to the guest (1 guest pixel = 1 point, or 1 pixel in Retina mode)

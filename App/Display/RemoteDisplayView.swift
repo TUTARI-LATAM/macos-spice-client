@@ -49,6 +49,9 @@ final class RemoteDisplayView: NSView {
     }
     private var displayLink: CADisplayLink?
     private var trackingArea: NSTrackingArea?
+    /// AppKit geometry observations for the current window (and the app-level screen
+    /// parameter signal). Removed on window change, deallocation and `stop()`.
+    private var geometryObservers: [any NSObjectProtocol] = []
 
     private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }
 
@@ -99,6 +102,7 @@ final class RemoteDisplayView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        removeGeometryObservers()
         displayLink?.invalidate()
         displayLink = nil
         guard let window else { return }
@@ -107,8 +111,48 @@ final class RemoteDisplayView: NSView {
         displayLink = link
         NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey),
                                                name: NSWindow.didResignKeyNotification, object: window)
+        observeWindowGeometry(window)
         window.makeFirstResponder(self)
         updateDrawableSize()
+    }
+
+    /// Live resize, its end, moving to another screen (a different backing scale) and
+    /// display-arrangement changes all schedule the existing debounced guest resize.
+    /// `setFrameSize`/`viewDidChangeBackingProperties` already report drawable changes; these
+    /// AppKit signals cover the cases where the drawable size may not change in time (the
+    /// final live-resize frame, a screen move at the same scale, a display reconfiguration).
+    private func observeWindowGeometry(_ window: NSWindow) {
+        let center = NotificationCenter.default
+        for name in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
+                     NSWindow.didChangeScreenNotification] {
+            geometryObservers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reportGeometryChange() }
+            })
+        }
+        geometryObservers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                    object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reportGeometryChange() }
+        })
+    }
+
+    private func removeGeometryObservers() {
+        for observer in geometryObservers { NotificationCenter.default.removeObserver(observer) }
+        geometryObservers.removeAll()
+        // The selector-based resign-key observer belongs to the previous window too.
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    }
+
+    private func reportGeometryChange() {
+        // Keep the layer current first (a screen move can change the backing scale before
+        // AppKit delivers the backing-properties callback); the delegate call below is
+        // unconditional so the session always gets a debounced chance to follow.
+        updateDrawableSize()
+        guard let layer = metalLayer else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        guard size.width > 0, size.height > 0 else { return }
+        layer.contentsScale = scale
+        delegate?.displayView(self, didResizeTo: size)
     }
 
     override func viewDidChangeBackingProperties() {
@@ -143,6 +187,7 @@ final class RemoteDisplayView: NSView {
     func stop() {
         displayLink?.invalidate()
         displayLink = nil
+        removeGeometryObservers()
         releasePointerLock()
         releaseAllInput()
     }

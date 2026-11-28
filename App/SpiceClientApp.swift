@@ -39,6 +39,10 @@ struct SpiceClientApp: App {
                     .keyboardShortcut(KeyEquivalent("\u{7F}"), modifiers: [.control, .option, .command])
                 Button("Release Cursor") { SessionWindowManager.shared.keyController?.releaseCursor() }
                 Divider()
+                // One-shot fallback when the guest agent or display server didn't follow
+                // the automatic window/monitor tracking.
+                Button("Resize Guest to Window") { SessionWindowManager.shared.keyController?.resizeGuestToWindow() }
+                Divider()
                 Button("Toggle Full Screen") { SessionWindowManager.shared.keyController?.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])
             }
