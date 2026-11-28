@@ -26,13 +26,26 @@ public actor CursorChannel {
     private let events: AsyncStream<CursorEvent>.Continuation
     private let log = ChannelLogger(category: "cursor")
     private var cache: [UInt64: CursorImage] = [:]
+    /// Bytes retained by `cache`; entry count alone allowed up to 256 MiB of cursors.
+    private var cachedBytes = 0
+    private let cacheByteBudget: Int
     static let maxCacheEntries = 256
     static let maxCursorSize: UInt16 = 512
+    /// Retained cursor pixels. 16 MiB holds 16 maximal 512×512 cursors and matches the
+    /// spirit of the palette cap; a server sending distinct CACHE_ME shapes evicts the
+    /// cache instead of growing it without bound (CORE-08).
+    public static let maxCacheBytes = 16 * 1024 * 1024
 
-    public init(connection: ChannelConnection, events: AsyncStream<CursorEvent>.Continuation) {
+    public init(connection: ChannelConnection, events: AsyncStream<CursorEvent>.Continuation,
+                cacheByteBudget: Int = CursorChannel.maxCacheBytes) {
         self.connection = connection
         self.events = events
+        self.cacheByteBudget = cacheByteBudget
     }
+
+    /// Retained cache size, for diagnostics and tests.
+    var cachedByteCount: Int { cachedBytes }
+    var cacheEntryCount: Int { cache.count }
 
     public func run() async throws {
         defer { events.finish() }
@@ -69,12 +82,13 @@ public actor CursorChannel {
         case .hide:
             events.yield(.visible(false))
         case .reset:
-            cache.removeAll()
+            clearCache()
             events.yield(.reset)
         case .invalOne:
-            cache.removeValue(forKey: try InvalidateOne(decoding: message.payload).id)
+            let id = try InvalidateOne(decoding: message.payload).id
+            if let removed = cache.removeValue(forKey: id) { cachedBytes -= removed.byteCount }
         case .invalAll:
-            cache.removeAll()
+            clearCache()
         case .trail, nil:
             break
         }
@@ -87,11 +101,33 @@ public actor CursorChannel {
               header.width <= Self.maxCursorSize, header.height <= Self.maxCursorSize else { return nil }
         let image = CursorDecoder.decode(header: header, data: shape.data)
         if let image, shape.flags.contains(.cacheMe) {
-            if cache.count >= Self.maxCacheEntries { cache.removeAll() }
-            cache[header.unique] = image
+            store(image, unique: header.unique)
         }
         return image
     }
+
+    private func store(_ image: CursorImage, unique: UInt64) {
+        var replaced = cache[unique]?.byteCount ?? 0
+        // Evict everything when either the count or the byte budget would be exceeded: this
+        // server-minted cache is a hint, so losing entries only costs a re-send.
+        if (cache.count >= Self.maxCacheEntries && replaced == 0)
+            || cachedBytes - replaced + image.byteCount > cacheByteBudget {
+            clearCache()
+            replaced = 0
+        }
+        cache[unique] = image
+        cachedBytes = cachedBytes - replaced + image.byteCount
+    }
+
+    private func clearCache() {
+        cache.removeAll()
+        cachedBytes = 0
+    }
+}
+
+extension CursorImage {
+    /// Retained bytes (BGRA pixels plus header fields are negligible).
+    var byteCount: Int { image.width * image.height * MemoryLayout<UInt32>.size }
 }
 
 /// Converts SPICE cursor bitmaps to premultiplied BGRA.

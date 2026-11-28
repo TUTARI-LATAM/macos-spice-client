@@ -116,12 +116,27 @@ public struct AgentMessage: Sendable, Equatable {
 public struct AgentMessageAssembler: Sendable {
     /// Refuse absurd sizes from a hostile agent.
     public var maxMessageSize = 64 * 1024 * 1024
+    /// `VD_AGENT_MAX_DATA_SIZE`: one AGENT_DATA payload may never exceed this (2 KiB).
+    public var maxChunkSize = vdAgentMaxDataSize
     private var pending: [UInt8] = []
 
     public init() {}
 
     /// Feeds one AGENT_DATA payload; returns any messages completed by it.
     public mutating func feed(_ chunk: [UInt8]) throws(WireError) -> [AgentMessage] {
+        // Reject before buffering: otherwise a non-conforming server's multi-MiB AGENT_DATA
+        // grew `pending` before the first header was even parsed (CORE-13).
+        guard chunk.count <= maxChunkSize else {
+            pending.removeAll()
+            throw .limitExceeded("agent chunk \(chunk.count)")
+        }
+        // A chunk may overshoot a message boundary by up to `maxChunkSize` before the loop
+        // below completes and trims it, so allow that slack; the declared message size is
+        // bounded separately when the header is parsed.
+        guard pending.count + chunk.count <= maxMessageSize + AgentMessage.headerSize + maxChunkSize else {
+            pending.removeAll()
+            throw .limitExceeded("agent buffer \(pending.count + chunk.count)")
+        }
         pending.append(contentsOf: chunk)
         var messages: [AgentMessage] = []
         while pending.count >= AgentMessage.headerSize {
