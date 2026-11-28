@@ -3,6 +3,12 @@
 /// blocks may refer back into earlier output. Rows are tightly packed (stride = width ×
 /// bytes per pixel). The image size comes from the image descriptor.
 public enum LZ4ImageDecoder {
+    /// Up-front reservation for the decoded pixel bytes. The descriptor size is hostile
+    /// input, so cap the hint by how much the encoded blocks could expand to (~255:1).
+    static func initialRawReservation(total: Int, encodedCount: Int) -> Int {
+        max(0, min(total, encodedCount * 255 + 16))
+    }
+
     public static func decode(_ data: ArraySlice<UInt8>, width: Int, height: Int) throws(CodecError) -> PixelBuffer {
         try CodecLimits.check(width: width, height: height)
         guard data.count >= 2 else { throw .truncated }
@@ -21,7 +27,7 @@ public enum LZ4ImageDecoder {
         // been decoded. LZ4 expands by at most ~255:1, so an empty or tiny payload fails
         // without ever allocating the declared image (SEC-03). Growth stays bounded by
         // `total` inside `decompressAppending`.
-        raw.reserveCapacity(min(total, data.count * 255 + 16))
+        raw.reserveCapacity(Self.initialRawReservation(total: total, encodedCount: data.count))
         var index = data.startIndex + 2
         while index < data.endIndex {
             guard data.endIndex - index >= 4 else { throw .truncated }

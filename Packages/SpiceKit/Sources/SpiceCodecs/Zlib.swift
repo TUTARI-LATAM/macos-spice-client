@@ -11,10 +11,18 @@ public enum Zlib {
     /// DEFLATE cannot expand by more than 1032:1 (zlib documentation), so a declared size
     /// above this bound is impossible for the payload and is rejected before any work.
     static let maxExpansionRatio = 1032
-    /// Largest inflated stream we accept at all: a 64 Mi-pixel RGBA GLZ image plus header.
-    static let maxOutputSize = CodecLimits.maxPixels * 4 + 64
+    /// Largest inflated stream we accept at all. A 64 Mi-pixel RGBA GLZ image is
+    /// `4.0625 * px + 33` bytes (colour and alpha literal passes plus one control byte per
+    /// run of up to 32 pixels), ≈272 MiB, so this ceiling uses 5 bytes/pixel for slack.
+    static let maxOutputSize = CodecLimits.maxPixels * 5 + 1024
     /// Inflation chunk; bounds transient memory independently of the declared size.
     private static let chunkSize = 64 * 1024
+
+    /// Up-front reservation for the inflated output: one chunk, regardless of the declared
+    /// size. The rest grows with the bytes actually produced.
+    static func initialOutputReservation(expectedSize: Int) -> Int {
+        max(0, min(expectedSize, chunkSize))
+    }
 
     public static func inflate(_ data: ArraySlice<UInt8>, expectedSize: Int) throws(CodecError) -> [UInt8] {
         guard expectedSize > 0, expectedSize <= maxOutputSize else { throw .corrupt("zlib size") }
@@ -25,7 +33,7 @@ public enum Zlib {
 
         var output = [UInt8]()
         // Grow with the data that is actually produced instead of trusting the header.
-        output.reserveCapacity(min(expectedSize, chunkSize))
+        output.reserveCapacity(Self.initialOutputReservation(expectedSize: expectedSize))
 
         var stream = compression_stream(dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
                                         dst_size: 0,

@@ -14,13 +14,18 @@ import ImageIO
 /// Regression tests for SEC-03: decoders must validate the sizes declared in the wire
 /// header before reserving or growing large buffers, so a small hostile message cannot
 /// force a multi-hundred-MiB allocation.
+///
+/// The hostile-header tests below assert the rejection path (the pre-fix code also threw,
+/// after preallocating). `decoderReservationsAreBoundedByDataNotDeclaredSizes` asserts the
+/// reservation/growth hints themselves are payload-bounded, which is the behaviour that
+/// actually changed (QA-01/Q9).
 @Suite("Decoder allocation limits")
 struct DecoderAllocationLimitsTests {
     // MARK: - LZ4
 
     @Test func lz4DeclaredSizeIsRejectedWhenTheBlockCannotProduceIt() {
         // Five bytes cannot expand to 64 MiB; the tiny payload fails without the declared
-        // reservation ever being made.
+        // reservation ever being made (the reservation hint is asserted below).
         #expect(throws: CodecError.self) {
             try LZ4Decoder.decompress([0xFF, 0xFF, 0xFF, 0xFF, 0xFF][...], uncompressedSize: 64 * 1024 * 1024)
         }
@@ -36,6 +41,27 @@ struct DecoderAllocationLimitsTests {
         #expect(throws: CodecError.self) {
             try LZ4ImageDecoder.decode(data[...], width: 8000, height: 8000)
         }
+    }
+
+    // MARK: - Reservation bounds (QA-01/Q9)
+
+    /// Up-front reservations must be bounded by the payload/encoded data, never by a size
+    /// declared in a tiny message. Pre-fix, these were the declared sizes themselves.
+    @Test func decoderReservationsAreBoundedByDataNotDeclaredSizes() {
+        #expect(LZ4Decoder.initialOutputReservation(uncompressedSize: 64 * 1024 * 1024, inputCount: 5)
+                == 5 * 255 + 16)
+        // A small declared size still wins over a large payload hint.
+        #expect(LZ4Decoder.initialOutputReservation(uncompressedSize: 1024, inputCount: 1 << 20) == 1024)
+        #expect(LZ4ImageDecoder.initialRawReservation(total: 8000 * 8000 * 4, encodedCount: 6) == 6 * 255 + 16)
+        #expect(QUICDecoder.initialOutputReservation(pixelCount: 8192 * 8192) == 64 * 1024)
+        #expect(GLZDecoder.initialOutputReservation(pixelCount: 16_384 * 4096, streamBytes: 33) == 33 * 255)
+        #if canImport(Compression)
+        // Inflate starts with one chunk regardless of the declared size.
+        #expect(Zlib.initialOutputReservation(expectedSize: 256 * 1024 * 1024) == 64 * 1024)
+        // The zlib ceiling must accept a legal maximal RGBA GLZ stream (~272 MiB, see QA-01/Q2).
+        let maxRGBAGLZStream = Int64(CodecLimits.maxPixels) * 17 / 4 + 1024
+        #expect(Int64(Zlib.maxOutputSize) >= maxRGBAGLZStream)
+        #endif
     }
 
     // MARK: - ZLIB-GLZ

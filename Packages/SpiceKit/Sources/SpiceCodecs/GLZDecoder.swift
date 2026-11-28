@@ -26,6 +26,13 @@ public struct GLZDecoder: Sendable {
 
     public var storedImageCount: Int { window.count }
 
+    /// Initial output-pixel hint. The 33-byte header declares the image size, but a tiny
+    /// stream can expand by at most ~255 pixels per input byte, so start from that and grow
+    /// as literals/matches arrive instead of allocating the declared size.
+    static func initialOutputReservation(pixelCount: Int, streamBytes: Int) -> Int {
+        max(0, min(pixelCount, max(64, streamBytes * 255)))
+    }
+
     public mutating func reset() {
         window.removeAll()
         windowPixels = 0
@@ -64,7 +71,7 @@ public struct GLZDecoder: Sendable {
         // input byte, so use that as the initial hint and grow as literals/matches arrive
         // (SEC-03). `count` is already bounded by `CodecLimits.check` above.
         var pixels = [UInt32]()
-        pixels.reserveCapacity(min(count, max(64, data.count * 255)))
+        pixels.reserveCapacity(Self.initialOutputReservation(pixelCount: count, streamBytes: data.count))
         try decodePass(&reader, into: &pixels, id: id, total: count,
                        unit: kind == .rgb16 ? .rgb16 : .rgb24, lengthBias: kind == .rgb16 ? 1 : 0)
         if kind == .rgba {

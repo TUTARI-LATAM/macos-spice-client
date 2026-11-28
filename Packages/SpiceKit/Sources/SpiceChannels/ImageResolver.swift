@@ -69,9 +69,9 @@ public struct ImageResolver: Sendable {
                 pixels = try glz.decode(data)
             case .zlibGLZRGB(let glzSize, let data):
                 #if canImport(Compression)
-                // `glzSize` is the *inflated* GLZ stream size declared on the wire. It can
-                // never exceed the image's own encoded size (header + at most 4 literal
-                // bytes per pixel), so bound it by the descriptor before inflating
+                // `glzSize` is the *inflated* GLZ stream size declared on the wire. A legal
+                // stream can never exceed the image's own worst-case encoding (see
+                // `maxGLZStreamBytes`), so bound it by the descriptor before inflating
                 // (CORE-11/SEC-03). The descriptor is checked by `Image.decode` itself.
                 guard Int(glzSize) <= Self.maxGLZStreamBytes(descriptor) else {
                     throw ImageResolveError.codec(.tooLarge(width: Int(descriptor.width),
@@ -99,15 +99,26 @@ public struct ImageResolver: Sendable {
         return pixels
     }
 
-    /// Upper bound for one inflated GLZ stream: 33-byte header plus at most 4 literal bytes
-    /// per pixel (3 for the colour pass and 1 for an RGBA alpha pass), with slack.
+    /// Upper bound for one inflated GLZ stream that a real GLZ encoder can produce.
+    ///
+    /// A literal pixel costs 3 bytes in the colour pass and 1 byte in an RGBA alpha pass,
+    /// but each pass also carries one control byte per literal run of up to 32 pixels:
+    /// `33 + ceil(px/32) * (1 + 96) + ceil(px/32) * (1 + 32)` ≈ `4.0625 * px + 33` for
+    /// RGBA (the worst bitmap format). The bound uses 4.25 bytes/pixel plus 1 KiB of slack
+    /// so a legal RGBA literal stream is never rejected while an impossible declared size
+    /// still is. RGB16/RGB24/RGB32 streams are smaller and fit too.
     static func maxGLZStreamBytes(_ descriptor: ImageDescriptor) -> Int {
         let pixels = Int64(descriptor.width) * Int64(descriptor.height)
         guard pixels > 0, pixels <= Int64(CodecLimits.maxPixels) else {
             // Descriptor is empty or over the pixel budget: fall back to the codec ceiling.
-            return CodecLimits.maxPixels * 4 + 64
+            return maxGLZStreamBytes(pixelCount: CodecLimits.maxPixels)
         }
-        return Int(pixels) * 4 + 64
+        return maxGLZStreamBytes(pixelCount: Int(pixels))
+    }
+
+    /// Worst-case inflated GLZ stream size for `pixelCount` pixels (see above).
+    static func maxGLZStreamBytes(pixelCount: Int) -> Int {
+        max(0, pixelCount) * 17 / 4 + 1024
     }
 
     private mutating func resolvePalette(_ reference: PaletteReference, flags: BitmapFlags,

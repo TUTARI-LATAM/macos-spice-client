@@ -5,6 +5,13 @@ public enum LZ4Decoder {
     /// Absolute ceiling for one LZ4 block (matches the largest decoded image).
     static let maxUncompressedSize = 256 * 1024 * 1024
 
+    /// Up-front reservation for `decompress`. The declared size comes from the wire, so
+    /// never reserve more than the block could possibly expand to (~255 output bytes per
+    /// input byte; one match-length byte adds up to 255).
+    static func initialOutputReservation(uncompressedSize: Int, inputCount: Int) -> Int {
+        max(0, min(uncompressedSize, inputCount * 255 + 16))
+    }
+
     public static func decompress(_ input: ArraySlice<UInt8>, uncompressedSize: Int) throws(CodecError) -> [UInt8] {
         guard uncompressedSize >= 0, uncompressedSize <= maxUncompressedSize else {
             throw .tooLarge(width: uncompressedSize, height: 1)
@@ -14,7 +21,8 @@ public enum LZ4Decoder {
         // bytes per input byte (one match-length byte adds up to 255 pixels), so a tiny
         // hostile block cannot reserve a huge buffer up front (SEC-03); growth is still
         // bounded by `uncompressedSize` during decoding.
-        output.reserveCapacity(min(uncompressedSize, input.count * 255 + 16))
+        output.reserveCapacity(Self.initialOutputReservation(uncompressedSize: uncompressedSize,
+                                                             inputCount: input.count))
         var i = input.startIndex
         let end = input.endIndex
 
