@@ -5,7 +5,7 @@
 # symlink, compressed as UDZO, with a .sha256 file next to it.
 #
 # Usage:
-#   scripts/make-dmg.sh                         # build, test, package; version from git tag
+#   scripts/make-dmg.sh                         # dev build 0.0.0; pass --version for a release
 #   scripts/make-dmg.sh --version 0.2.0         # explicit version
 #   scripts/make-dmg.sh --archs arm64           # faster local build
 #   scripts/make-dmg.sh --app path/to.app       # package an existing signed app
@@ -79,9 +79,13 @@ mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 
 if [[ -z "$VERSION" ]]; then
-    VERSION="$(git -C "$ROOT" describe --tags --abbrev=0 --match '[0-9]*' 2>/dev/null || true)"
-    VERSION="${VERSION#v}"
-    [[ -n "$VERSION" ]] || VERSION="0.0.0"
+    # Never derive the version from `git describe`: inherited upstream tags (0.1.0/0.1.1) would
+    # name fork bytes as an upstream release. CI must pass --version explicitly.
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+        die "--version is required in CI; refusing to name a build from git tags"
+    fi
+    VERSION="0.0.0"
+    printf 'warning: no --version given; using development version 0.0.0 (pass --version for a release build)\n' >&2
 fi
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
     die "version '$VERSION' is not a version like 0.2.0 or 0.2.0-beta.1"
