@@ -156,6 +156,13 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
     /// window keeps its place, size and full-screen state.
     func replace(_ old: SessionController, with profile: ConnectionProfile, context: ReconnectContext) {
         guard let entry = windows[old.id] else { return }
+        // Last line of defence: a reconnect that weakens the transport must never reach the
+        // window, whichever caller resolved its profile. `requirePreservedEncryption` ends
+        // the old session with the visible security error instead of connecting.
+        guard old.requirePreservedEncryption(for: profile) else {
+            log.error("refused a reconnect profile that would weaken transport encryption")
+            return
+        }
         let window = entry.window
         old.stop()
         windows.removeValue(forKey: old.id)
@@ -188,7 +195,9 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
     /// clear, and the server's ticket-encryption key isn't authenticated, so anyone on the
     /// path could impersonate the server. Ask before every connection that would send any
     /// channel in the clear, including partially encrypted sessions where `secure-channels`
-    /// covers only some channels (reconnects in the same window don't ask again).
+    /// covers only some channels. Reconnects in the same window never prompt: they must either
+    /// preserve this protection (`SessionController.requirePreservedEncryption`) or
+    /// `replace` refuses the weaker profile and the session ends with a visible error.
     private func confirmUnencrypted(_ profile: ConnectionProfile) -> Bool {
         let alert = NSAlert()
         switch profile.plaintextExposure {

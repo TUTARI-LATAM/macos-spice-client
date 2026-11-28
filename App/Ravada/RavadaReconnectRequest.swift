@@ -106,12 +106,11 @@ enum RavadaReconnectRequest {
 /// Shared validation for native Connect and reconnect. Tickets stay in memory and
 /// parsing runs off the main actor; the caller must validate its operation after await.
 enum RavadaConnectionFile {
+    /// Ravada reconnect keeps this named entry point so its error category stays
+    /// `RavadaBrokerError.portalRequired`; the transport rule itself lives in the shared
+    /// ``TransportSecurity`` helper used by every reconnect branch.
     static func preservesEncryption(from previous: ConnectionProfile, to next: ConnectionProfile) -> Bool {
-        switch (previous.plaintextExposure, next.plaintextExposure) {
-        case (_, .encrypted), (.unencrypted, _): return true
-        case (.partial(let before), .partial(let after)): return after.isSubset(of: before)
-        default: return false
-        }
+        TransportSecurity.preservesEncryption(from: previous, to: next)
     }
 
     static func profile(from response: RavadaBrokerResponse, requiresTLS: Bool) async throws -> ConnectionProfile {

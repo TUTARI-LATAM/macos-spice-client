@@ -338,7 +338,7 @@ final class SessionController: RemoteDisplayViewDelegate {
                 try ticket.validate()
                 next = ticket.profile
                 // A broker metadata change must not silently weaken an encrypted session.
-                guard RavadaConnectionFile.preservesEncryption(from: profile, to: next) else {
+                guard TransportSecurity.preservesEncryption(from: profile, to: next) else {
                     throw RavadaBrokerError.portalRequired
                 }
             } else if let vmRef, canControlPower {
@@ -370,9 +370,36 @@ final class SessionController: RemoteDisplayViewDelegate {
         }
         guard !Task.isCancelled, !isStopped else { return }
         if automatic, !settings.reconnectAutomatically { phase = .ended(lastFailureMessage); return }
+        // Every reconnect branch is subject to the same rule: the Ravada one above keeps its
+        // own error category, and the fresh-ticket / reusable-profile profiles are checked
+        // here before anything is handed to `replace`.
+        guard requirePreservedEncryption(for: next) else { return }
         let context = ReconnectContext(attempt: attempt, automatic: automatic, carryOver: carry,
                                        lastFailure: lastFailureMessage ?? reconnect?.lastFailure)
         SessionWindowManager.shared.replace(self, with: next, context: context)
+    }
+
+    /// Enforces the rule that a reconnect never weakens the transport of the session it
+    /// replaces (A02). ``SessionWindowManager/replace(_:with:context:)`` checks it again
+    /// before swapping the window's controller, so no reconnect path can skip it.
+    ///
+    /// - Parameter next: The profile a reconnect would use.
+    /// - Returns: `true` when `next` protects at least as much as the current session. When it
+    ///   does not, the session ends with a user-visible
+    ///   ``ReconnectSecurityError/encryptionWouldBeWeakened`` error and the caller must not
+    ///   connect.
+    @discardableResult
+    func requirePreservedEncryption(for next: ConnectionProfile) -> Bool {
+        guard TransportSecurity.preservesEncryption(from: profile, to: next) else {
+            let error = ReconnectSecurityError.encryptionWouldBeWeakened
+            let message = error.errorDescription ?? String(localized: "The session was not reconnected.")
+            lastFailureMessage = message
+            endKind = .failed
+            phase = .ended(message)
+            announce(String(localized: "Connection to \(title) ended. \(message)"))
+            return false
+        }
+        return true
     }
 
     /// What to bring back after reconnecting: shared devices, discs, card, microphone.
