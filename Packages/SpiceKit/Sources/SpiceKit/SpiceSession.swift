@@ -66,6 +66,9 @@ public struct SessionFailure: Error, Sendable, Equatable, LocalizedError {
             self.init(message: "The server ended the session.", recovery: .manual)
         case ChannelError.migrationUnsupported:
             self.init(message: "The virtual machine is migrating to another host.", recovery: .automatic)
+        case ChannelError.messageTooLarge, ChannelError.memoryBudgetExceeded:
+            // Hostile or broken server data exceeded the client's hard memory bounds.
+            self.init(message: "The server sent more data than the client can hold.", recovery: .manual)
         default:
             self.init(message: "The session ended unexpectedly (\(error)).", recovery: .manual)
         }
@@ -191,7 +194,10 @@ public actor SpiceSession {
             endpoint = SpiceEndpoint(host: profile.host)
             configurationError = error
         }
-        opener = ChannelOpener(endpoint: endpoint, connector: connector, encryptor: encryptor) {
+        // One in-flight payload budget for every channel of this session (CORE-03/SEC-02):
+        // per-channel caps bound one message, this bounds all of them together.
+        opener = ChannelOpener(endpoint: endpoint, connector: connector, encryptor: encryptor,
+                               memoryBudget: ChannelMemoryBudget()) {
             ticket?.withBytes { $0 }
         }
     }
