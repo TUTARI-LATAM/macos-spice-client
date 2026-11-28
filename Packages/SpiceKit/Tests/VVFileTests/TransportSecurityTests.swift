@@ -71,6 +71,38 @@ struct TransportSecurityTests {
         #expect(message.lowercased().contains("encrypt"))
     }
 
+    // MARK: Exposure matrix
+
+    /// Systematic table over port/TLS-port/`secure-channels` shapes. The individual cases
+    /// above already cover the reconnect rule; this pins the label itself, which drives the
+    /// user-facing "connect without encryption?" warning, for every combination.
+    @Test(arguments: [
+        (UInt16?(5900), UInt16?(nil), SecureChannels.unspecified, PlaintextExposure.unencrypted),
+        (5900, nil, .all, .encrypted),  // TLS demanded but impossible: refused, not plain
+        (5900, nil, .some([.main]), .unencrypted),
+        (nil, 61000, .unspecified, .encrypted),
+        (nil, 61000, .all, .encrypted),
+        (nil, 61000, .some([.main, .inputs]), .encrypted),
+        (5900, 61000, .unspecified, .encrypted),
+        (5900, 61000, .all, .encrypted),
+        (5900, 61000, .some([.main]),
+         .partial(channels: Set(ChannelName.allCases).subtracting([.main]))),
+        (5900, 61000, .some([.main, .inputs]),
+         .partial(channels: Set(ChannelName.allCases).subtracting([.main, .inputs]))),
+        (5900, 61000, .some(Set(ChannelName.allCases)), .encrypted),
+        // No port at all (unreachable from the parser, but constructible via the public
+        // initializer): every channel is refused, so nothing can travel in the clear.
+        (nil, nil, .unspecified, .encrypted),
+    ])
+    func plaintextExposureMatrix(port: UInt16?, tlsPort: UInt16?, secure: SecureChannels,
+                                 expected: PlaintextExposure) {
+        var profile = ConnectionProfile(host: "guest.example.invalid")
+        profile.port = port
+        profile.tlsPort = tlsPort
+        profile.secureChannels = secure
+        #expect(profile.plaintextExposure == expected)
+    }
+
     // MARK: Helpers
 
     private func profile(port: UInt16? = nil, tlsPort: UInt16? = nil,
