@@ -333,21 +333,30 @@ final class RemoteDisplayView: NSView {
 
     // MARK: Keyboard
 
-    private static let reservedCommandKeys: Set<Int> = [kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_H, kVK_Tab, kVK_Space]
-
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
-        if event.modifierFlags.contains(.command) {
-            if !sendsCommandToGuest || Self.reservedCommandKeys.contains(Int(event.keyCode))
-                || event.charactersIgnoringModifiers == "?" {
-                return super.performKeyEquivalent(with: event)
-            }
+        guard window?.firstResponder === self, event.type == .keyDown else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let command = event.modifierFlags.contains(.command)
+        let policy = DisplayKeyEquivalentPolicy(sendsCommandToGuest: sendsCommandToGuest)
+        // AppKit normally offers Command chords to the main menu before the key window, but
+        // the display must never type one of the app's own shortcuts (Settings ⌘,, Open
+        // Connection File ⌘O, Virtual Machines ⌘0, full screen ⌃⌘F, secure attention
+        // ⌃⌥⌘⌫, Help ⇧⌘?) into the guest. Ask the live menu rather than keeping a
+        // character allow-list in sync by hand (A01).
+        let menuHandled = command && policy.sendsCommandToGuest
+            && NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+        switch policy.route(command: command, keyCode: event.keyCode,
+                            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                            menuHandled: menuHandled) {
+        case .app:
+            return true
+        case .appKit:
+            return super.performKeyEquivalent(with: event)
+        case .guest:
             keyDown(with: event)
             return true
         }
-        // Ctrl/Option combinations go to the guest, not to the menu bar.
-        keyDown(with: event)
-        return true
     }
 
     override func keyDown(with event: NSEvent) {
