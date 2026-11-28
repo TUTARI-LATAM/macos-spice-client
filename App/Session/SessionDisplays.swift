@@ -14,6 +14,21 @@ final class SessionDisplays {
         var awaitingTopology = false
         init(renderer: MetalRenderer) { self.renderer = renderer }
     }
+    /// Metadata that decides *which* monitors a complete set describes. A queued duplicate
+    /// stays suppressed while this is unchanged; an identical metadata event or a bare
+    /// authorization notification must not re-send it (QA3-06).
+    private struct TopologySnapshot: Equatable {
+        var channels: [UInt8]
+        var surfaces: [UInt8: UInt32]
+        var advertised: [UInt8: [MonitorHead]]
+        var support: [UInt8: Bool]
+    }
+    private var topologySnapshot: TopologySnapshot {
+        TopologySnapshot(channels: expectedChannels.map { $0.sorted() } ?? [],
+                         surfaces: sources.compactMapValues { $0.surface },
+                         advertised: sources.compactMapValues { $0.advertised },
+                         support: monitorConfigurationSupport)
+    }
     private weak var owner: SessionController?
     private let primary: RemoteDisplayView
     private let settings: AppSettings
@@ -44,7 +59,14 @@ final class SessionDisplays {
 
     func handle(_ event: DisplayEvent, channel: UInt8) {
         guard !stopped, channel < SpiceSession.maxDisplays else { return }
+        let before = topologySnapshot
         if case .update = event { } else { invalidateResizeIntent() }
+        apply(event, channel: channel)
+        // A queued duplicate stays suppressed unless the observed topology changes.
+        if topologySnapshot != before { lastQueuedLayout = nil }
+    }
+
+    private func apply(_ event: DisplayEvent, channel: UInt8) {
         if sources[channel] == nil, let renderer = try? MetalRenderer() { sources[channel] = Source(renderer: renderer) }
         guard let source = sources[channel] else { return }
         switch event {
@@ -182,24 +204,28 @@ final class SessionDisplays {
     func expectChannels(_ channels: [UInt8]) {
         expectedChannels = Set(channels)
         awaitingMainTopology = false
+        lastQueuedLayout = nil
         invalidateResizeIntent()
     }
 
     func setMainAuthorization(_ authorization: MonitorResizeAuthorization) {
         mainAuthorization = authorization
         awaitingMainTopology = true
+        lastQueuedLayout = nil
         invalidateResizeIntent()
     }
 
     func agentLifecycleObserved() {
         awaitingMainTopology = false
+        lastQueuedLayout = nil
         invalidateResizeIntent()
     }
 
+    /// Retires the pending debounce/intent. The queued-duplicate state is *not* cleared
+    /// here: ``handle(_:channel:)`` clears it only when the observed topology changes.
     func invalidateResizeIntent() {
         resizeRevision &+= 1
         requestedLayout = nil
-        lastQueuedLayout = nil
         retirePendingResize()
     }
 
@@ -219,6 +245,7 @@ final class SessionDisplays {
 
     func setMonitorConfigurationSupport(channel: UInt8, supported: Bool) {
         monitorConfigurationSupport[channel] = supported
+        lastQueuedLayout = nil
         invalidateResizeIntent()
     }
 

@@ -569,21 +569,73 @@ final class SessionController: RemoteDisplayViewDelegate {
 
     // MARK: Window / guest size
 
-    /// Session ▸ Resize Guest to Window: one explicit fallback request for when the guest
-    /// agent or the server did not follow an automatic resize. Harmless without vdagent.
+    /// Result of one resize attempt, so callers can tell a local skip from an admission
+    /// refusal without blaming the guest for a no-op (QA3-05).
+    enum GuestResizeAttempt: Equatable {
+        /// Prepared, authorized and accepted by the main channel for the current agent.
+        case queued
+        /// Nothing was sent: no agent/authorization/geometry, or the guest already matches.
+        case skipped
+        /// A request was attempted and the main channel refused admission.
+        case rejected
+    }
+
+    /// Session ▸ Resize Guest to Window: one explicit fallback request for the display of
+    /// the key session window (primary head or a secondary head window). Harmless without
+    /// vdagent; only a request the main channel actually refused is announced as a failure.
     func resizeGuestToWindow() {
+        resizeGuestToWindow(view: displayView(forKeyWindow: NSApp.keyWindow))
+    }
+
+    /// The display view of a session window: the primary head for the session window,
+    /// the matching head for a secondary head window, and the primary head as a fallback
+    /// for any other/no key window. Split out for hosted target-selection tests.
+    func displayView(forKeyWindow keyWindow: NSWindow?) -> RemoteDisplayView? {
+        guard let keyWindow else { return displayView }
+        if let window, keyWindow === window { return displayView }
+        if let head = displays?.windows.values.first(where: { $0.window === keyWindow }) {
+            return head.view
+        }
+        return displayView
+    }
+
+    /// One-shot fallback for a specific head view. Exposed for hosted tests of the target
+    /// and attempt classification; the menu goes through ``resizeGuestToWindow()``.
+    func resizeGuestToWindow(view: RemoteDisplayView?) {
         guard GuestResizePolicy.allowsManual(isConnected: phase == .connected, agentConnected: agentConnected),
-              let view = displayView else {
+              let view else {
             announce(String(localized: "The display can’t be resized until the guest is connected and its agent is running."))
             return
         }
         resizeTask?.cancel()
         resizeTask = Task { [weak self] in
             guard let self else { return }
-            let queued = await self.requestGuestResize(view: view, force: true)
-            if !queued, !Task.isCancelled {
-                self.announce(String(localized: "The guest didn’t accept a display resize. Try again when it finishes starting."))
-            }
+            let attempt = await self.performResizeToWindow(view: view)
+            // A local skip (nothing prepared or already matching) is not a guest refusal.
+            guard !Task.isCancelled, attempt == .rejected else { return }
+            self.announce(String(localized: "The guest didn’t accept a display resize. Try again when it finishes starting."))
+        }
+    }
+
+    /// Performs one manual attempt for a head, bypassing automatic coalescing.
+    func performResizeToWindow(view: RemoteDisplayView) async -> GuestResizeAttempt {
+        await requestGuestResize(view: view, force: true)
+    }
+
+    /// The user changed "Resize the guest to fit the window" or Retina mode while this
+    /// session is open: apply it now instead of waiting for the next geometry/agent event.
+    func sessionPreferencesDidChange() {
+        guard GuestResizePolicy.allowsAutomatic(isConnected: phase == .connected,
+                                                agentConnected: agentConnected,
+                                                settingEnabled: settings.resizeGuestWithWindow),
+              let view = displayView, displays != nil else {
+            resizeTask?.cancel()
+            return
+        }
+        resizeTask?.cancel()
+        resizeTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            _ = await self.requestGuestResize(view: view, force: false)
         }
     }
 
@@ -611,23 +663,21 @@ final class SessionController: RemoteDisplayViewDelegate {
     /// Geometry, authorization and agent admission for one resize attempt.
     /// - Parameter force: Manual fallback; bypasses the "already matches" and "already
     ///   queued" coalescing that keeps automatic geometry spam away from the agent.
-    /// - Returns: `true` when the main channel accepted the complete set for this agent.
-    private func requestGuestResize(view: RemoteDisplayView, force: Bool) async -> Bool {
-        guard let displays, phase == .connected, agentConnected else { return false }
+    private func requestGuestResize(view: RemoteDisplayView, force: Bool) async -> GuestResizeAttempt {
+        guard let displays, phase == .connected, agentConnected else { return .skipped }
         let scale = view.window?.backingScaleFactor ?? 2
         guard let target = GuestResizeGeometry.target(viewSize: view.bounds.size, backingScale: scale,
                                                       retina: settings.useRetinaResolution),
               let layout = displays.prepareResize(of: view, width: target.width, height: target.height, force: force),
-              let authorizations = displays.resizeAuthorizations else { return false }
-        let queued = await resizeRequestPerformer(layout, authorizations)
-        if queued {
-            displays.markResizeRequestQueued(layout)
-            log.debug("guest resize queued: \(target.width, privacy: .public)x\(target.height, privacy: .public)")
-        } else {
+              let authorizations = displays.resizeAuthorizations else { return .skipped }
+        guard await resizeRequestPerformer(layout, authorizations) else {
             displays.resizeRequestRejected(layout)
             log.debug("guest resize refused by the main channel")
+            return .rejected
         }
-        return queued
+        displays.markResizeRequestQueued(layout)
+        log.debug("guest resize queued: \(target.width, privacy: .public)x\(target.height, privacy: .public)")
+        return .queued
     }
 
     /// Sizes the window to the guest (1 guest pixel = 1 point, or 1 pixel in Retina mode)
