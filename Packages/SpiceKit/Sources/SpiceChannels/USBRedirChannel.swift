@@ -32,8 +32,11 @@ public enum USBAttachError: Error, Equatable, Sendable {
 /// acting as the usb-host (AGENTS.md §7a). Devices attach/detach on the open channel.
 public actor USBRedirChannel {
     public static let capabilities = CapabilitySet(bits: [SpiceVMCCapability.dataCompressLZ4.rawValue])
-    /// Upper bound for spicevmc compressed payloads.
-    static let maxUncompressedSize = 64 * 1024 * 1024
+    /// Upper bound for one decompressed spicevmc payload. The usbredir stream carries at
+    /// most one 4 MiB transfer (`USBTransferLimits.maxTransferLength`) plus framing, so a
+    /// declared `size` above twice that cannot be legal and is rejected before reserving
+    /// anything (SEC-03).
+    static let maxUncompressedSize = 2 * USBTransferLimits.maxTransferLength
 
     public nonisolated let slot: Int
     private let connection: ChannelConnection

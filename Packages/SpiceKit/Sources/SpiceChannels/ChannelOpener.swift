@@ -14,11 +14,16 @@ public struct ChannelOpener: Sendable {
     private let log = ChannelLogger(category: "link")
     /// Upper bound for connect + link + authentication of one channel.
     public var linkTimeout: Duration = .seconds(20)
+    /// Session-wide in-flight payload budget shared by every channel opened here.
+    public let memoryBudget: ChannelMemoryBudget?
 
     public init(endpoint: SpiceEndpoint, connector: any StreamConnector, encryptor: any TicketEncryptor,
-                synchronization: ChannelSynchronization? = nil, ticket: @escaping @Sendable () -> [UInt8]?) {
+                synchronization: ChannelSynchronization? = nil,
+                memoryBudget: ChannelMemoryBudget? = nil,
+                ticket: @escaping @Sendable () -> [UInt8]?) {
         self.endpoint = endpoint
         self.synchronization = synchronization ?? ChannelSynchronization()
+        self.memoryBudget = memoryBudget
         self.connector = connector
         self.encryptor = encryptor
         self.ticket = ticket
@@ -64,7 +69,8 @@ public struct ChannelOpener: Sendable {
             }
             log.debug("\(type):\(id) linked (tls=\(route.useTLS))")
             let connection = ChannelConnection(type: type, id: id, stream: stream,
-                                               serverCaps: linked.serverChannelCaps, synchronization: synchronization)
+                                               serverCaps: linked.serverChannelCaps, synchronization: synchronization,
+                                               memoryBudget: memoryBudget)
             try await connection.prepare()
             return connection
         } catch {

@@ -7,6 +7,8 @@ public enum ChannelError: Error, Equatable, Sendable {
     case serverDisconnected(reason: UInt32)
     case migrationUnsupported
     case messageTooLarge(UInt32)
+    /// The message fits its channel's cap but not the session-wide in-flight budget.
+    case memoryBudgetExceeded
     case malformed(String)
 }
 
@@ -21,6 +23,7 @@ public actor ChannelConnection {
     private let stream: any SpiceByteStream
     private let log: ChannelLogger
     private let synchronization: ChannelSynchronization
+    private let memoryBudget: ChannelMemoryBudget?
     private let token = UUID()
     private var registered = false
     private var closed = false
@@ -32,17 +35,54 @@ public actor ChannelConnection {
 
     private var ackWindow: UInt32 = 0
     private var messagesSinceAck: UInt32 = 0
+    /// Payload bytes reserved from `memoryBudget` for the delivered-but-not-yet-handled message.
+    private var heldPayloadBytes = 0
 
-    /// Largest message accepted from the server (hostile-input bound).
-    public static let maxMessageSize: UInt32 = 128 * 1024 * 1024
+    /// Largest message accepted on any channel (hostile-input bound). Only display needs it.
+    public static let maxMessageSize: UInt32 = ChannelConnection.maxMessageSize(for: .display)
+
+    /// Per-channel cap on one server message, checked against the mini-header before the
+    /// payload is buffered (CORE-03/SEC-02). The old uniform 128 MiB let a server that
+    /// opened every channel pin over 3 GiB; each value here covers any protocol-legal
+    /// message with generous slack, and `ChannelMemoryBudget` bounds the aggregate.
+    public static func maxMessageSize(for type: ChannelType) -> UInt32 {
+        switch type {
+        case .display:
+            // Raw image payloads are the one genuinely large message; decoding is bounded
+            // separately by `CodecLimits` and the pixmap cache budget.
+            return 128 * 1024 * 1024
+        case .main:
+            // Channel lists, names and 2 KiB AGENT_DATA chunks only: 8 MiB is ample.
+            return 8 * 1024 * 1024
+        case .usbredir:
+            // The spicevmc stream carries at most 4 MiB transfers (USBTransferLimits) plus
+            // framing, and its LZ4 `COMPRESSED_DATA` body is capped the same way.
+            return 8 * 1024 * 1024
+        case .cursor:
+            // A 512×512 alpha cursor is exactly 1 MiB of pixels plus the shape header.
+            return 2 * 1024 * 1024
+        case .inputs:
+            return 64 * 1024
+        case .playback, .record:
+            return 1 * 1024 * 1024
+        case .smartcard:
+            // VSCMessage.maxPayload is 128 KiB; the rest is the VSC header.
+            return 256 * 1024
+        case .tunnel, .port, .webdav:
+            // Channels this client does not implement: keep them small too.
+            return 1 * 1024 * 1024
+        }
+    }
 
     public init(type: ChannelType, id: UInt8, stream: any SpiceByteStream, serverCaps: CapabilitySet,
-                synchronization: ChannelSynchronization? = nil) {
+                synchronization: ChannelSynchronization? = nil,
+                memoryBudget: ChannelMemoryBudget? = nil) {
         self.type = type
         self.id = id
         self.stream = stream
         self.serverCaps = serverCaps
         self.synchronization = synchronization ?? ChannelSynchronization()
+        self.memoryBudget = memoryBudget
         self.log = ChannelLogger(category: "\(type)")
     }
 
@@ -53,6 +93,7 @@ public actor ChannelConnection {
     public func close() async {
         guard !closed else { return }
         closed = true
+        releaseHeldPayload()
         await synchronization.close(key, token: token)
         await stream.close()
     }
@@ -78,6 +119,7 @@ public actor ChannelConnection {
         deliveredSerial = nil
         lastHandledSerial = serial
         await synchronization.complete(key, token: token, serial: serial)
+        releaseHeldPayload()
     }
 
     /// Honor an embedded display barrier while the current message is being handled.
@@ -105,6 +147,7 @@ public actor ChannelConnection {
                 if try await handleBase(message, serial: serial) {
                     lastHandledSerial = serial
                     await synchronization.complete(key, token: token, serial: serial)
+                    releaseHeldPayload()
                     continue
                 }
                 deliveredSerial = serial
@@ -118,8 +161,21 @@ public actor ChannelConnection {
 
     private func receiveRaw() async throws -> SpiceMessage {
         let header = try MiniHeader(decoding: try await stream.receive(exactly: MiniHeader.size))
-        guard header.size <= Self.maxMessageSize else { throw ChannelError.messageTooLarge(header.size) }
-        let payload = header.size > 0 ? try await stream.receive(exactly: Int(header.size)) : []
+        guard header.size <= Self.maxMessageSize(for: type) else { throw ChannelError.messageTooLarge(header.size) }
+        let size = Int(header.size)
+        // Reserve before allocating: the read loop must not start buffering bytes that the
+        // session as a whole cannot hold. The reservation is returned when the handler ends.
+        if size > 0, let memoryBudget {
+            guard memoryBudget.tryAcquire(size) else { throw ChannelError.memoryBudgetExceeded }
+            heldPayloadBytes = size
+        }
+        let payload: [UInt8]
+        do {
+            payload = size > 0 ? try await stream.receive(exactly: size) : []
+        } catch {
+            releaseHeldPayload()
+            throw error
+        }
         if ackWindow > 0 {
             messagesSinceAck += 1
             if messagesSinceAck >= ackWindow {
@@ -128,6 +184,12 @@ public actor ChannelConnection {
             }
         }
         return SpiceMessage(type: header.type, payload: payload)
+    }
+
+    private func releaseHeldPayload() {
+        guard heldPayloadBytes > 0 else { return }
+        memoryBudget?.release(heldPayloadBytes)
+        heldPayloadBytes = 0
     }
 
     /// Returns `true` if the message was a base-channel message and has been handled.

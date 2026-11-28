@@ -419,12 +419,20 @@ public actor MainChannel {
             try await flushAgentOutbox()
         case .agentData:
             let messages: [AgentMessage]
-            do {
-                messages = try agentAssembler.feed(message.payload)
-            } catch {
-                disableClipboard("malformed-agent-data")
-                log.error("dropping malformed agent data: \(error)")
+            if message.payload.count > vdAgentMaxDataSize {
+                // The protocol fixes AGENT_DATA at 2 KiB. Reject oversized payloads before
+                // the assembler buffers them (CORE-13); the channel continues.
+                disableClipboard("oversized-agent-data")
+                log.error("dropping oversized agent data (\(message.payload.count) bytes)")
                 messages = []
+            } else {
+                do {
+                    messages = try agentAssembler.feed(message.payload)
+                } catch {
+                    disableClipboard("malformed-agent-data")
+                    log.error("dropping malformed agent data: \(error)")
+                    messages = []
+                }
             }
             for agentMessage in messages {
                 try await handleAgent(agentMessage)

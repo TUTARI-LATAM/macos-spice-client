@@ -69,6 +69,14 @@ public struct ImageResolver: Sendable {
                 pixels = try glz.decode(data)
             case .zlibGLZRGB(let glzSize, let data):
                 #if canImport(Compression)
+                // `glzSize` is the *inflated* GLZ stream size declared on the wire. It can
+                // never exceed the image's own encoded size (header + at most 4 literal
+                // bytes per pixel), so bound it by the descriptor before inflating
+                // (CORE-11/SEC-03). The descriptor is checked by `Image.decode` itself.
+                guard Int(glzSize) <= Self.maxGLZStreamBytes(descriptor) else {
+                    throw ImageResolveError.codec(.tooLarge(width: Int(descriptor.width),
+                                                            height: Int(descriptor.height)))
+                }
                 pixels = try glz.decode(Zlib.inflate(data, expectedSize: Int(glzSize))[...])
                 #else
                 _ = (glzSize, data)
@@ -89,6 +97,17 @@ public struct ImageResolver: Sendable {
             store(pixels, id: descriptor.id)
         }
         return pixels
+    }
+
+    /// Upper bound for one inflated GLZ stream: 33-byte header plus at most 4 literal bytes
+    /// per pixel (3 for the colour pass and 1 for an RGBA alpha pass), with slack.
+    static func maxGLZStreamBytes(_ descriptor: ImageDescriptor) -> Int {
+        let pixels = Int64(descriptor.width) * Int64(descriptor.height)
+        guard pixels > 0, pixels <= Int64(CodecLimits.maxPixels) else {
+            // Descriptor is empty or over the pixel budget: fall back to the codec ceiling.
+            return CodecLimits.maxPixels * 4 + 64
+        }
+        return Int(pixels) * 4 + 64
     }
 
     private mutating func resolvePalette(_ reference: PaletteReference, flags: BitmapFlags,

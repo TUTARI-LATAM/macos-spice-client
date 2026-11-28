@@ -59,11 +59,18 @@ public struct GLZDecoder: Sendable {
         try CodecLimits.check(width: width, height: height)
         let count = width * height
 
-        var pixels = [UInt32](repeating: 0, count: count)
-        try decodePass(&reader, into: &pixels, id: id, unit: kind == .rgb16 ? .rgb16 : .rgb24, lengthBias: kind == .rgb16 ? 1 : 0)
+        // The 33-byte header declares the image size. Do not allocate it before any
+        // control data is decoded: a tiny stream can expand by at most ~255 pixels per
+        // input byte, so use that as the initial hint and grow as literals/matches arrive
+        // (SEC-03). `count` is already bounded by `CodecLimits.check` above.
+        var pixels = [UInt32]()
+        pixels.reserveCapacity(min(count, max(64, data.count * 255)))
+        try decodePass(&reader, into: &pixels, id: id, total: count,
+                       unit: kind == .rgb16 ? .rgb16 : .rgb24, lengthBias: kind == .rgb16 ? 1 : 0)
         if kind == .rgba {
-            try decodePass(&reader, into: &pixels, id: id, unit: .alpha, lengthBias: 2)
+            try decodePass(&reader, into: &pixels, id: id, total: count, unit: .alpha, lengthBias: 2)
         }
+        guard pixels.count == count else { throw .corrupt("glz size \(pixels.count) != \(count)") }
 
         remember(pixels, id: id, headDistance: windowHeadDistance)
 
@@ -84,14 +91,14 @@ public struct GLZDecoder: Sendable {
     }
 
     private func decodePass(_ reader: inout Reader, into pixels: inout [UInt32], id: UInt64,
-                            unit: Unit, lengthBias: Int) throws(CodecError) {
-        let total = pixels.count
+                            total: Int, unit: Unit, lengthBias: Int) throws(CodecError) {
         var op = 0
         while op < total {
             let control = Int(try reader.byte())
             if control < 32 {
                 let run = control + 1
                 guard op + run <= total else { throw .corrupt("glz literal overrun") }
+                Self.grow(&pixels, to: op + run)
                 for _ in 0..<run {
                     switch unit {
                     case .rgb24:
@@ -139,6 +146,7 @@ public struct GLZDecoder: Sendable {
                 offset += 1
                 guard offset <= op else { throw .corrupt("glz offset") }
                 let source = op - offset
+                Self.grow(&pixels, to: op + length)
                 for k in 0..<length {
                     let value = pixels[source + k]  // may overlap: copy forward
                     pixels[op + k] = unit == .alpha ? (pixels[op + k] & 0x00FF_FFFF) | (value & 0xFF00_0000) : value
@@ -148,6 +156,7 @@ public struct GLZDecoder: Sendable {
                     throw .corrupt("glz reference to unknown image")
                 }
                 guard offset + length <= reference.count else { throw .corrupt("glz cross-image overrun") }
+                Self.grow(&pixels, to: op + length)
                 for k in 0..<length {
                     let value = reference[offset + k]
                     pixels[op + k] = unit == .alpha ? (pixels[op + k] & 0x00FF_FFFF) | (value & 0xFF00_0000) : value
@@ -155,6 +164,13 @@ public struct GLZDecoder: Sendable {
             }
             op += length
         }
+    }
+
+    /// Appends zeroed pixels until `count` elements exist. Writes stay index-based, so a
+    /// decoded image only grows when the payload actually produces those pixels.
+    private static func grow(_ pixels: inout [UInt32], to count: Int) {
+        guard pixels.count < count else { return }
+        pixels.append(contentsOf: repeatElement(UInt32(0), count: count - pixels.count))
     }
 
     /// Stores the image and drops those that left the encoder's window.

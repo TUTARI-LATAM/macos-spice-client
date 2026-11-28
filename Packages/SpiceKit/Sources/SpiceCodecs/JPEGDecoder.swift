@@ -7,8 +7,17 @@ import ImageIO
 public enum JPEGDecoder {
     public static func decode(_ data: ArraySlice<UInt8>) throws(CodecError) -> PixelBuffer {
         let cfData = Data(data) as CFData
-        guard let source = CGImageSourceCreateWithData(cfData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
+        guard let source = CGImageSourceCreateWithData(cfData, nil) else { throw .corrupt("jpeg") }
+        // Read the header-declared dimensions and enforce the pixel budget *before*
+        // `CGImageSourceCreateImageAtIndex`, which otherwise lets a small JPEG declaring
+        // huge dimensions make ImageIO allocate the decoded image (SEC-03).
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else {
+            throw .corrupt("jpeg properties")
+        }
+        try CodecLimits.check(width: width, height: height)
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { throw .corrupt("jpeg") }
         return try render(image)
     }

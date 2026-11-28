@@ -40,11 +40,19 @@ public struct ChannelsList: Sendable, Hashable {
 
     public var channels: [Entry]
 
+    /// Hard cap on entries. The protocol lists one entry per channel and a real server
+    /// sends a handful, so 256 is already generous. Without it a message declaring 64 M
+    /// entries made the parser allocate/iterate ~128 MiB before the session's own
+    /// dedup/cap ran (CORE-12).
+    public static let maxChannels = 256
+
     public init(decoding bytes: [UInt8]) throws(WireError) {
         var r = ByteReader(bytes)
         let count = try r.readU32()
+        guard count <= Self.maxChannels else { throw .limitExceeded("channels list \(count)") }
         guard Int(count) * 2 <= r.remaining else { throw .truncated(needed: Int(count) * 2, available: r.remaining) }
         channels = []
+        channels.reserveCapacity(Int(count))
         for _ in 0..<count {
             channels.append(Entry(rawType: try r.readU8(), id: try r.readU8()))
         }
