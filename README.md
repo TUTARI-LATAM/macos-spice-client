@@ -237,6 +237,7 @@ the folder again after restarting. No login item or background service is instal
 - [Building and releasing DMGs](docs/DMG.md)
 - [Multi-agent plan and protocol roadmap](docs/PLAN-EQUIPO.md)
 - [Complete code review and improvement plan](docs/REVISION-COMPLETA.md)
+- [Xcode build/test validation](docs/VALIDACION-XCODE.md)
 
 
 ## License
