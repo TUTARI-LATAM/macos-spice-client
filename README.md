@@ -65,10 +65,20 @@ Metal, and the app runs fully sandboxed.
 
 Requires **macOS 26 Tahoe** or later, on Apple silicon or Intel.
 
+> **Fork identity (follow-up decision).** This fork still ships the upstream bundle identifier
+> `com.pawelwiecaszek.spiceclient`, the matching imported `.vv` UTI and the Proxmox Keychain
+> service. Changing them is a deliberate migration (sandbox container, stored API token and
+> `.vv` handling all move), so it is tracked separately in
+> [docs/PROXMOX.md](docs/PROXMOX.md) §5 instead of being mixed into the distribution fix.
+
 ### Homebrew
 
+> **No fork release yet.** `TUTARI-LATAM/macos-spice-client` has no published DMG at the moment,
+> so the commands below fail until the first stable release is tagged. Until then, use
+> [Build from source](#build-from-source).
+
 ```bash
-brew tap pawelwiecaszek/macos-spice-client https://github.com/pawelwiecaszek/macos-spice-client
+brew tap TUTARI-LATAM/macos-spice-client https://github.com/TUTARI-LATAM/macos-spice-client
 brew install --cask macos-spice-client
 ```
 
@@ -76,8 +86,9 @@ Update with `brew upgrade --cask macos-spice-client`.
 
 ### Download
 
-Download the latest `.dmg` from [Releases](https://github.com/pawelwiecaszek/macos-spice-client/releases),
-open it and drag **MacOS Spice Client** to Applications.
+Download the latest `.dmg` from [Releases](https://github.com/TUTARI-LATAM/macos-spice-client/releases)
+(the fork has no published release yet — the first one is still pending), open it and drag
+**MacOS Spice Client** to Applications.
 
 The app is ad-hoc signed and not notarized by Apple. Each release lists the DMG's SHA-256
 checksum (`.sha256` file) so you can verify the download.
@@ -92,7 +103,7 @@ in place, so the same one-time approval applies.
 Needs Xcode 26 or later (with the Metal Toolchain component).
 
 ```bash
-git clone https://github.com/pawelwiecaszek/macos-spice-client.git
+git clone https://github.com/TUTARI-LATAM/macos-spice-client.git
 cd macos-spice-client
 xcodebuild -project SpiceClient.xcodeproj -scheme SpiceClient -configuration Release \
   -derivedDataPath build build
