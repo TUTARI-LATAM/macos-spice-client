@@ -1,0 +1,96 @@
+import SwiftUI
+
+/// Presentation state of the session's Clipboard toolbar item.
+///
+/// Pure value type: the view supplies the live values (guest agent state plus the session's
+/// preference snapshot) and this decides the wording, enablement and accessibility value, so
+/// the toolbar contract can be covered by hosted tests without a guest.
+struct ClipboardToolbarState: Equatable {
+    /// The SPICE session is connected (the guest agent is only observed after that).
+    var connected: Bool
+    /// The vdagent connection is up.
+    var agentConnected: Bool
+    /// The guest agent advertises clipboard-by-demand, i.e. it can share the clipboard.
+    var available: Bool
+    /// `AppSettings.shareClipboard` for this session (off by default).
+    var sharingEnabled: Bool
+
+    /// Sharing is on and usable right now; the icon fills to show it at a glance.
+    var isActive: Bool { connected && available && sharingEnabled }
+
+    var canToggleSharing: Bool { connected && available }
+
+    var symbol: String { isActive ? "doc.on.clipboard.fill" : "doc.on.clipboard" }
+
+    /// Short toolbar help (macOS tooltip).
+    var help: String {
+        guard connected else {
+            return String(localized: "Clipboard sharing becomes available when the session connects")
+        }
+        guard available else {
+            return String(localized: "Clipboard sharing needs the SPICE guest agent (spice-vdagent) in the virtual machine")
+        }
+        return String(localized: "Share the Mac clipboard with the virtual machine")
+    }
+
+    var accessibilityValue: String {
+        guard connected else { return String(localized: "Not connected") }
+        guard available else { return String(localized: "The guest agent does not support clipboard sharing") }
+        return sharingEnabled ? String(localized: "On") : String(localized: "Off")
+    }
+
+    /// Why sharing cannot be enabled, or `nil` when the menu can offer the toggle.
+    ///
+    /// Distinguishes a missing agent from an agent that is connected but does not advertise
+    /// clipboard support: both need spice-vdagent, but the user action is different.
+    var availabilityNote: String? {
+        guard connected, !available else { return nil }
+        if agentConnected {
+            return String(localized: "The guest agent is connected but does not offer clipboard sharing. Update spice-vdagent in the virtual machine and reconnect.")
+        }
+        return String(localized: "Clipboard sharing needs the SPICE guest agent (spice-vdagent) running in the virtual machine.")
+    }
+
+    /// The guest pastes with its own shortcut; Command is only a paste shortcut on macOS guests.
+    static let pasteHint = String(
+        localized: "Copy on the Mac, paste in the guest with the guest’s own shortcut (Ctrl+V on Windows/Linux; Cmd+V only if the guest uses macOS)."
+    )
+}
+
+/// Session toolbar menu for clipboard sharing: shows agent support and toggles the
+/// per-session `shareClipboard` preference without opening Settings. Off by default.
+struct ClipboardToolbarItem: View {
+    @Bindable var controller: SessionController
+    let connected: Bool
+
+    var body: some View {
+        let state = ClipboardToolbarState(connected: connected,
+                                          agentConnected: controller.agentConnected,
+                                          available: controller.clipboardAvailable,
+                                          sharingEnabled: controller.sessionSettings.shareClipboard)
+        Menu {
+            if let note = state.availabilityNote {
+                Text(note)
+            } else if state.available {
+                Text("The guest agent supports clipboard sharing.")
+            }
+            Toggle("Share Clipboard", isOn: Binding(
+                get: { controller.sessionSettings.shareClipboard },
+                set: { controller.sessionSettings.shareClipboard = $0 }
+            ))
+            .disabled(!state.canToggleSharing)
+            Divider()
+            Text(ClipboardToolbarState.pasteHint)
+            if state.isActive {
+                Text("Shared while this session window is active.")
+            }
+        } label: {
+            Label("Clipboard", systemImage: state.symbol)
+        }
+        .help(state.help)
+        .accessibilityIdentifier("clipboardToolbarItem")
+        .accessibilityLabel("Clipboard sharing")
+        .accessibilityValue(state.accessibilityValue)
+        .disabled(!connected)
+    }
+}

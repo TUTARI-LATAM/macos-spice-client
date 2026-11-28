@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 
 /// What the guest display does with a key-down event AppKit routed to it while the display
@@ -37,6 +38,76 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
     /// The user's setting: forward Command chords to the guest as the Windows/Super key.
     var sendsCommandToGuest: Bool
 
+    /// Opt-in setting: send plain ⌘C/⌘V/⌘X as the guest's Ctrl+C/V/X.
+    ///
+    /// Windows and Linux guests paste with Control, so a Mac user whose Command key is
+    /// forwarded as Super cannot paste with ⌘V unless they enable this. It is off by default
+    /// and only covers those three plain Command chords; every other Command chord and every
+    /// app/reserved chord keeps the existing behaviour (A01).
+    var mapsCommandEditingToControl = false
+
+    /// Guest scancodes for the opt-in editing chords (physical macOS key codes). The guest's
+    /// own keyboard layout decides which letter the scancode produces, as everywhere else.
+    private static let commandEditingScancodes: [UInt16: UInt16] = [
+        UInt16(kVK_ANSI_C): 0x2E,
+        UInt16(kVK_ANSI_V): 0x2F,
+        UInt16(kVK_ANSI_X): 0x2D,
+    ]
+
+    /// Guest Control scancode (left Ctrl, set 1).
+    static let controlScancode: UInt16 = 0x1D
+
+    /// Whether a plain Command chord is a text-editing shortcut (⌘C/⌘V/⌘X).
+    ///
+    /// While the remote display is first responder no text control can receive these, so they
+    /// are guest input even though macOS apps usually declare them in the Edit menu (A01). The
+    /// caller must not probe/perform that menu action for them: doing so would swallow the copy
+    /// and paste the guest needs.
+    static func isEditingChord(keyCode: UInt16) -> Bool {
+        commandEditingScancodes[keyCode] != nil
+    }
+
+    /// Whether the caller may ask the live main menu about this chord (A01). Editing chords are
+    /// never probed; whole Command forwarding being off already defers to AppKit earlier.
+    func probesMenu(command: Bool, keyCode: UInt16) -> Bool {
+        command && sendsCommandToGuest && !Self.isEditingChord(keyCode: keyCode)
+    }
+
+    /// The guest scancode for an opt-in editing chord, or `nil` to use the normal route.
+    ///
+    /// Only a plain Command chord qualifies: Control/Option/Shift variants and every other key
+    /// keep the existing Super forwarding, so this cannot turn arbitrary shortcuts into
+    /// Control chords.
+    func commandEditingScancode(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> UInt16? {
+        guard mapsCommandEditingToControl, sendsCommandToGuest else { return nil }
+        let modifiers = modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        guard modifiers == .command else { return nil }
+        return Self.commandEditingScancodes[keyCode]
+    }
+
+    /// One guest key transition of a synthetic chord.
+    enum GuestKeyStep: Equatable, Sendable {
+        case down(UInt16)
+        case up(UInt16)
+    }
+
+    /// Guest input for one opt-in ⌘C/⌘V/⌘X chord.
+    ///
+    /// - Parameter superScancode: The Command scancode currently held on the guest wire, if
+    ///   any. It is released for the chord but deliberately not restored here: the display
+    ///   view restores it lazily on the next non-mapped Command chord. Restoring it right away
+    ///   would make releasing Command produce a bare Super tap in the guest (Start menu /
+    ///   desktop overview).
+    static func controlChordSteps(scancode: UInt16, superScancode: UInt16?) -> [GuestKeyStep] {
+        var steps: [GuestKeyStep] = []
+        if let superScancode { steps.append(.up(superScancode)) }
+        steps.append(.down(controlScancode))
+        steps.append(.down(scancode))
+        steps.append(.up(scancode))
+        steps.append(.up(controlScancode))
+        return steps
+    }
+
     /// Whether the chord is macOS/window-reserved, or the Help shortcut that is kept local.
     func isReservedCommandChord(keyCode: UInt16, charactersIgnoringModifiers: String?) -> Bool {
         Self.reservedCommandKeyCodes.contains(keyCode) || charactersIgnoringModifiers == "?"
@@ -55,6 +126,10 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
     /// Classifies the event. Reserved chords win over `menuHandled`: even if a menu item could
     /// resolve Help, the display returns it to AppKit instead of performing it here.
     ///
+    /// Editing chords (⌘C/⌘V/⌘X) also win over `menuHandled`: the display view being first
+    /// responder means the app's Edit menu action is not a useful session command, and letting
+    /// it run would swallow guest copy/paste.
+    ///
     /// - Parameters:
     ///   - command: The event carries the Command modifier.
     ///   - keyCode: The event's virtual key code.
@@ -71,6 +146,7 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
         if isReservedCommandChord(keyCode: keyCode, charactersIgnoringModifiers: charactersIgnoringModifiers) {
             return .appKit
         }
+        if Self.isEditingChord(keyCode: keyCode) { return .guest }
         return menuHandled ? .app : .guest
     }
 }

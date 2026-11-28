@@ -41,6 +41,10 @@ final class SessionController: RemoteDisplayViewDelegate {
     private(set) var title: String
     private(set) var clientMouseMode = true
     private(set) var agentConnected = false
+    /// The guest agent advertises clipboard-by-demand (needs spice-vdagent in the guest).
+    /// The Clipboard toolbar item reflects this live so the user can see why sharing is
+    /// unavailable without opening Settings.
+    private(set) var clipboardAvailable = false
     var displayNotice: String?
     private(set) var isAuthenticationFailure = false
     private(set) var endKind: EndKind = .failed
@@ -104,6 +108,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         }
         displayView?.hotkeys = HotkeyMatcher(profile: profile)
         displayView?.sendsCommandToGuest = settings.sendCommandKeyToGuest
+        displayView?.mapsCommandEditingToControl = settings.mapCommandEditingToControl
         displayView?.delegate = self
         displayView?.setAccessibilityLabel(String(localized: "Screen of \(profile.displayTitle)"))
         if let displayView { displays = SessionDisplays(owner: self, primary: displayView, settings: settings) }
@@ -481,6 +486,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         case .smartcardAvailable(let available):
             smartcard.setChannelAvailable(available)
         case .clipboardAvailable(let available):
+            clipboardAvailable = available
             clipboard.setAvailable(available)
         case .guestName(let name):
             if profile.title?.isEmpty ?? true { title = name }
@@ -521,6 +527,12 @@ final class SessionController: RemoteDisplayViewDelegate {
             view.releasePointerLock()
             view.releaseAllInput()
         }
+    }
+
+    /// Applies the opt-in ⌘C/⌘V/⌘X → Ctrl+C/V/X mapping to every display head, so a
+    /// preference changed while the session is open takes effect without reconnecting.
+    func setCommandEditingMapping(_ enabled: Bool) {
+        for view in displays?.allViews ?? [] { view.mapsCommandEditingToControl = enabled }
     }
 
     func toggleFullscreen() {

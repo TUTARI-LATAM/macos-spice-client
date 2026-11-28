@@ -44,6 +44,35 @@ truncated image. File, clipboard, monitor and generic agent admission use an
 independently owned sender, so cancelling a feature task cannot cancel the shared
 socket. Agent replacement still retires queued old-agent work.
 
+## Session toggle, discoverability and shortcut mapping (2026-11-28)
+
+The session toolbar has a Clipboard menu next to Files and Microphone. It reports whether the
+guest agent advertises clipboard-by-demand (distinguishing a missing agent from one that does
+not offer the capability), and toggles the session's effective `shareClipboard` snapshot
+without opening Settings. The preference snapshot is respected: a Ravada session override
+stays nonpersistent. The default remains off. Turning it on revokes stale queued delivery and
+polls immediately, so the current Mac clipboard is offered without waiting for the 500 ms
+timer; the long-lived poll remains the fallback.
+
+Guests paste with their own shortcut. Command is forwarded as Windows/Super, so ⌘V is not
+Ctrl+V in Windows/Linux guests and the app documents that instead of silently remapping keys.
+While the display view is first responder, ⌘C/⌘V/⌘X are never probed in the live main menu and
+are never performed by the app's Edit menu: they are guest input (Super+key by default, Ctrl+key
+with the mapping). This closes the A01 hole where the Edit menu's Copy/Paste could swallow the
+guest's copy and paste.
+
+The optional "Send ⌘C, ⌘V and ⌘X as Ctrl+C, Ctrl+V and Ctrl+X" setting is off by default,
+requires Command forwarding, and maps only plain Command chords; it releases the Super press
+for the chord and restores it lazily on the next non-mapped Command chord, so releasing Command
+never looks like a bare Super tap (Start menu / desktop overview) to the guest. App-menu and
+reserved chords keep the A01 routing (`DisplayKeyEquivalentPolicy.route`), so the mapping never
+fires for `.app`/`.appKit`.
+
+Live-only checks still pending (no real guest available for this change): with the agent
+running, enabling sharing from the toolbar offers text copied before the toggle and pastes
+both ways; with the mapping setting on, ⌘V pastes in a Windows guest; with it off, ⌘C/⌘V still
+arrive as Super+C/Super+V; and the Edit-menu-less app does not swallow ⌘C/⌘V in the Mac app.
+
 ## Images and evidence
 
 ImageIO conversion runs off the main actor, with one conversion per controller.

@@ -24,10 +24,14 @@ final class AppSettings {
             Keys.shareClipboard: false,
             Keys.playGuestAudio: true,
             Keys.reconnectAutomatically: true,
+            // Opt-in convenience for guests that paste with Control: off by default so
+            // Command keeps behaving as Windows/Super for every other chord.
+            Keys.mapCommandEditingToControl: false,
         ])
         reconnectAutomatically = defaults.bool(forKey: Keys.reconnectAutomatically)
         playGuestAudio = defaults.bool(forKey: Keys.playGuestAudio)
         shareClipboard = defaults.bool(forKey: Keys.shareClipboard)
+        mapCommandEditingToControl = defaults.bool(forKey: Keys.mapCommandEditingToControl)
         sendCommandKeyToGuest = defaults.bool(forKey: Keys.sendCommandKeyToGuest)
         resizeGuestWithWindow = defaults.bool(forKey: Keys.resizeGuestWithWindow)
         useRetinaResolution = defaults.bool(forKey: Keys.useRetinaResolution)
@@ -53,6 +57,16 @@ final class AppSettings {
         didSet { persist(shareClipboard, forKey: Keys.shareClipboard) }
     }
 
+    /// Opt-in: send ⌘C, ⌘V and ⌘X to the guest as Ctrl+C, Ctrl+V and Ctrl+X.
+    ///
+    /// Off by default. Command is normally forwarded as the Windows/Super key, which is what
+    /// Windows and Linux guests expect for their own shortcuts — not for copying and pasting.
+    /// This only remaps those three plain Command chords; every other Command chord keeps the
+    /// normal Super behaviour, and app/reserved chords are unaffected (A01).
+    var mapCommandEditingToControl: Bool {
+        didSet { persist(mapCommandEditingToControl, forKey: Keys.mapCommandEditingToControl) }
+    }
+
     /// Play the guest's sound on this Mac (applies to new sessions).
     var playGuestAudio: Bool {
         didSet { persist(playGuestAudio, forKey: Keys.playGuestAudio) }
@@ -71,6 +85,9 @@ final class AppSettings {
         result.resizeGuestWithWindow = preferences.resizeGuestWithWindow ?? resizeGuestWithWindow
         result.useRetinaResolution = preferences.useRetinaResolution ?? useRetinaResolution
         result.shareClipboard = preferences.shareClipboard ?? shareClipboard
+        // No per-portal override exists for this opt-in: an open session keeps its General
+        // value, never the raw UserDefaults value.
+        result.mapCommandEditingToControl = mapCommandEditingToControl
         result.playGuestAudio = preferences.playGuestAudio ?? playGuestAudio
         result.reconnectAutomatically = reconnectAutomatically
         return result
@@ -84,6 +101,7 @@ final class AppSettings {
         static let reconnectAutomatically = "reconnectAutomatically"
         static let playGuestAudio = "playGuestAudio"
         static let shareClipboard = "shareClipboard"
+        static let mapCommandEditingToControl = "mapCommandEditingToControl"
         static let sendCommandKeyToGuest = "sendCommandKeyToGuest"
         static let resizeGuestWithWindow = "resizeGuestWithWindow"
         static let useRetinaResolution = "useRetinaResolution"
