@@ -3,6 +3,10 @@
 # Produces a universal (Apple silicon + Intel), ad-hoc signed app in a DMG, attaches it to a
 # GitHub release and points the Homebrew cask in Casks/ at it.
 # A tag with a suffix (0.2.0-beta.1) becomes a pre-release and leaves the cask alone.
+#
+# Workflow dispatch builds an existing tag manually: with dry_run (the default) it only
+# builds, signs and packages the DMG, without publishing a release or touching the cask.
+# dry_run=false republishes the release/cask for that tag (an explicit opt-in retry path).
 name: Release
 
 on:
@@ -10,6 +14,17 @@ on:
     tags:
       - "[0-9]+.[0-9]+.[0-9]+"
       - "[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to build (e.g. 0.2.0). Must already exist on origin."
+        required: true
+        type: string
+      dry_run:
+        description: "Build + package only (default). Set to false to publish the existing tag."
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -48,20 +63,53 @@ jobs:
           git fetch -q --depth=1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
 
-      - name: Version from tag
+      - name: Resolve version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          version="$GITHUB_REF_NAME"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::Tag '$version' is not a version like 0.1.0 or 0.2.0-beta.1"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
+            dry_run="$INPUT_DRY_RUN"
+            if [[ "$dry_run" != "true" && "$dry_run" != "false" ]]; then
+              echo "::error::workflow_dispatch requires the dry_run input"
+              exit 1
+            fi
+            # dry_run=false is an explicit opt-in to publish the existing tag; the default
+            # (true) only builds and packages. The tag is validated/checked out below.
+          else
+            tag="$REF_NAME"
+            dry_run=false
+          fi
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Tag '$tag' is not a version like 0.1.0 or 0.2.0-beta.1"
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$version" == *-* ]]; then
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
+          if [[ "$tag" == *-* ]]; then
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
           else
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
+
+      # A manual run has no tag reference of its own: build the commit the tag points at so
+      # the DMG always corresponds to the version written into it.
+      - name: Check out the release tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag '$TAG' does not exist on origin; create and push it first"
+            exit 1
+          fi
+          git fetch -q --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          git checkout -q "refs/tags/$TAG"
 
       - name: Select Xcode
         run: |
@@ -118,40 +166,72 @@ jobs:
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub release
+        if: steps.version.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
           DMG: ${{ steps.dmg.outputs.path }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+          if gh release view "$TAG" > /dev/null 2>&1; then
             # Re-run for an existing release (e.g. the tag was moved): replace the files,
             # keep the title and notes that may have been edited by hand.
-            gh release upload "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" --clobber
+            gh release upload "$TAG" "$DMG" "$DMG.sha256" --clobber
           else
             flags=()
             [ "$PRERELEASE" = true ] && flags+=(--prerelease)
-            gh release create "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" \
+            gh release create "$TAG" "$DMG" "$DMG.sha256" \
               --verify-tag --title "$APP_NAME $VERSION" --generate-notes "${flags[@]}"
           fi
 
       # The cask must only ever point at bytes that are actually downloadable.
       - name: Verify published checksum
+        if: steps.version.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
           SHA256: ${{ steps.dmg.outputs.sha256 }}
           DMG: ${{ steps.dmg.outputs.path }}
         run: |
           dl=$(mktemp -d)
-          gh release download "$GITHUB_REF_NAME" --pattern "$(basename "$DMG")" --dir "$dl"
+          gh release download "$TAG" --pattern "$(basename "$DMG")" --dir "$dl"
           published=$(shasum -a 256 "$dl/$(basename "$DMG")" | cut -d' ' -f1)
           if [ "$published" != "$SHA256" ]; then
             echo "::error::Published DMG checksum $published differs from built $SHA256"
             exit 1
           fi
 
-      - name: Update Homebrew cask
+      # A cask whose URL points anywhere but this repository would serve upstream bytes
+      # (and fail its checksum): assert the host/path before updating it.
+      - name: Assert cask points at this repository
         if: steps.version.outputs.prerelease == 'false'
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          cask=Casks/macos-spice-client.rb
+          url=$(sed -n 's/^  url "\(.*\)"$/\1/p' "$cask")
+          homepage=$(sed -n 's/^  homepage "\(.*\)"$/\1/p' "$cask")
+          if [ -z "$url" ] || [ -z "$homepage" ]; then
+            echo "::error::Could not read url/homepage from $cask"
+            exit 1
+          fi
+          expected_url="https://github.com/$REPO/releases/download/#{version}/MacOS-Spice-Client-#{version}.dmg"
+          expected_homepage="https://github.com/$REPO"
+          if [ "$homepage" != "$expected_homepage" ]; then
+            echo "::error::Cask homepage '$homepage' must be '$expected_homepage'"
+            exit 1
+          fi
+          if [ "$url" != "$expected_url" ]; then
+            echo "::error::Cask URL '$url' must match the release asset for $REPO"
+            echo "::error::Expected '$expected_url'"
+            echo "::error::Refusing to update a cask that would install another repository's DMG"
+            exit 1
+          fi
+          echo "Cask URL matches $REPO: $url"
+
+      - name: Update Homebrew cask
+        if: steps.version.outputs.prerelease == 'false' && steps.version.outputs.dry_run != 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
           SHA256: ${{ steps.dmg.outputs.sha256 }}
@@ -159,9 +239,12 @@ jobs:
           git fetch --depth=1 origin main
           git checkout -B main FETCH_HEAD
           cask=Casks/macos-spice-client.rb
-          sed -i '' -E -e "s/^  version \".*\"/  version \"$VERSION\"/" -e "s/^  sha256 .*/  sha256 \"$SHA256\"/" \
-            -e "/^  # Placeholder until the first release/d" "$cask"
+          sed -i '' -E -e "s/^  version \".*\"/  version \"$VERSION\"/" -e "s/^  sha256 .*/  sha256 \"$SHA256\"/" "$cask"
           grep -q "sha256 \"$SHA256\"" "$cask"
+          if ! grep -Fq "https://github.com/$GITHUB_REPOSITORY/releases/download/" "$cask"; then
+            echo "::error::Cask URL no longer points at $GITHUB_REPOSITORY"
+            exit 1
+          fi
           git diff --stat
           if git diff --quiet; then exit 0; fi
           git config user.name "github-actions[bot]"

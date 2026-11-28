@@ -173,18 +173,23 @@ Sin eso, no hay forma de que el huésped escriba archivos en el Mac por SPICE. V
 
 ## 5. Identidad del fork y distribución
 
-Este fork todavía se presenta como el proyecto de `pawelwiecaszek`:
+La distribución ya apunta al fork `TUTARI-LATAM`, pero la identidad *interna* de la app sigue
+siendo la de `pawelwiecaszek`:
 
 | Sitio | Valor actual | Riesgo |
 |---|---|---|
-| `Casks/macos-spice-client.rb` `url`/`homepage` | `github.com/pawelwiecaszek/...` | El workflow publica el DMG en TUTARI, pero el cask descarga el de upstream → checksum distinto |
-| `README.md` instalación/clon | `pawelwiecaszek` | Los usuarios instalan el proyecto equivocado |
+| `Casks/macos-spice-client.rb` `url`/`homepage` | `github.com/TUTARI-LATAM/...` (corregido) | Ninguno de distribución; TUTARI aún no tiene ningún tag/release, así que `brew install` da 404 hasta el primero |
+| `README.md` instalación/clon | `TUTARI-LATAM` (corregido) | Ninguno; avisa de que todavía no hay release |
+| Workflow de release | Rechaza actualizar el cask si su URL no apunta a `$GITHUB_REPOSITORY` | Evita publicar un cask que instale el DMG de otro repo |
 | `PRODUCT_BUNDLE_IDENTIFIER` | `com.pawelwiecaszek.spiceclient` | Colisión de contenedor/Keychain si se instala junto al original |
 | UTI `.vv` (`Info.plist`) | `com.pawelwiecaszek.spiceclient.vv` | Registro duplicado |
 | Logger subsystem | `com.pawelwiecaszek.spiceclient` | Confusión en logs |
 | Keychain service | `com.pawelwiecaszek.spiceclient.proxmox-token` | El token no se comparte con la app original (puede ser deseado) |
 
-Antes del primer release propio, decidir:
+**Decisión pendiente (follow-up, fuera del cambio de distribución):** la identidad interna. El
+cask/README/release ya no apuntan al upstream, pero el bundle ID, la UTI, el subsystem y el
+Keychain siguen iguales para no migrar el contenedor ni el token en el mismo cambio. Antes del
+primer release propio, decidir:
 
 - **Opción A (rápida):** mantener bundle ID y solo cambiar cask/README. La app se instala
   “encima” del original; actualizaciones y contenedor se comparten.
@@ -207,7 +212,8 @@ El script de DMG no decide esto; solo empaqueta. Ver [`docs/DMG.md`](DMG.md).
 - [ ] Host de proxy SPICE configurable.
 - [ ] Refresco de nodo tras migración.
 - [ ] Folder sharing WebDAV.
-- [ ] Identidad del fork decidida y aplicada.
+- [x] Cask, README y workflow de release apuntan a TUTARI-LATAM (con guarda de URL).
+- [ ] Identidad interna del fork (bundle ID, UTI, subsystem, Keychain) decidida y aplicada.
 - [ ] Test de integración contra un PVE real (token con permisos mínimos, TLS, reconexión).
 
 ---
