@@ -1,14 +1,15 @@
 # Package tests, an app build (failing on Swift warnings), test-target compilation and hosted
-# app tests for every push and pull request. A manual dispatch additionally runs a Release/DMG
-# smoke job (build + signature checks + DMG, never publishes anything).
+# app tests for every push and pull request. Cask-only changes are validated too (Ruby syntax +
+# repository URL). A manual dispatch additionally runs a Release/DMG smoke job (build + signature
+# checks + DMG, never publishes anything).
 name: CI
 
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "Casks/**", "docs/**"]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
-    paths-ignore: ["**.md", "Casks/**", "docs/**"]
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 permissions:
@@ -21,11 +22,12 @@ concurrency:
 jobs:
   build:
     runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       # Only GitHub-hosted runners: a self-hosted runner picked via MACOS_RUNNER would run
       # untrusted code (pull requests) on a persistent machine.
       - name: Require a GitHub-hosted runner
+        timeout-minutes: 2
         if: runner.environment != 'github-hosted'
         run: |
           echo "::error::This workflow must run on a GitHub-hosted runner (got '${{ runner.environment }}')"
@@ -33,6 +35,7 @@ jobs:
 
       # Plain git instead of actions/checkout: the account only allows its own actions.
       - name: Check out
+        timeout-minutes: 5
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -43,9 +46,14 @@ jobs:
           git fetch -q --depth=1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
 
-      # Cheap, Xcode-free guard: a scheme that omits package test suites silently skips
-      # tests, and a stale app BuildableName breaks the test action.
+      # Cheap, Xcode-free guards: a cask that points at another repository, and a scheme that
+      # omits/skips package test suites, would both merge silently otherwise.
+      - name: Validate Homebrew cask
+        timeout-minutes: 5
+        run: scripts/check-cask.sh "$GITHUB_REPOSITORY"
+
       - name: Check shared scheme test coverage
+        timeout-minutes: 5
         run: |
           ruby <<'RUBY'
           manifest = File.read("Packages/SpiceKit/Package.swift")
@@ -53,10 +61,37 @@ jobs:
           project = File.read("SpiceClient.xcodeproj/project.pbxproj")
 
           manifest_tests = manifest.scan(/\.testTarget\(\s*(?:\n\s*)?name:\s*"([A-Za-z0-9_]+)"/m).flatten.sort
-          scheme_tests = scheme.scan(%r{<TestableReference\b.*?</TestableReference>}m)
-                                .select { |ref| ref.include?("container:Packages/SpiceKit") }
-                                .map { |ref| ref[/BlueprintName\s*=\s*"([A-Za-z0-9_]+)"/, 1] }
-                                .compact.sort
+
+          refs = scheme.scan(%r{<TestableReference\b.*?</TestableReference>}m)
+                       .select { |ref| ref.include?("container:Packages/SpiceKit") }
+                       .map do |ref|
+            {
+              skipped: ref[/<TestableReference\b[^>]*?skipped\s*=\s*"(YES|NO)"/m, 1],
+              name: ref[/BlueprintName\s*=\s*"([A-Za-z0-9_]+)"/, 1],
+              identifier: ref[/BlueprintIdentifier\s*=\s*"([A-Za-z0-9_]+)"/, 1],
+              buildable: ref[/BuildableName\s*=\s*"([^"]+)"/, 1],
+            }
+          end
+
+          incomplete = refs.select { |ref| ref[:name].to_s.empty? || ref[:identifier].to_s.empty? || ref[:buildable].to_s.empty? }
+          unless incomplete.empty?
+            abort "Shared scheme has package TestableReference entries without BlueprintName/BlueprintIdentifier/BuildableName"
+          end
+          mismatched = refs.select { |ref| ref[:name] != ref[:identifier] || ref[:name] != ref[:buildable] }
+          unless mismatched.empty?
+            abort "Shared scheme package TestableReference names must match: #{mismatched.map { |ref| ref[:name] }.join(', ')}"
+          end
+          skipped = refs.select { |ref| ref[:skipped] != "NO" }
+          unless skipped.empty?
+            abort "Shared scheme skips package test suites: #{skipped.map { |ref| ref[:name] }.join(', ')}"
+          end
+
+          scheme_tests = refs.map { |ref| ref[:name] }
+          duplicates = scheme_tests.select { |name| scheme_tests.count(name) > 1 }.uniq
+          unless duplicates.empty?
+            abort "Shared scheme registers duplicate package test suites: #{duplicates.join(', ')}"
+          end
+          scheme_tests = scheme_tests.sort
           missing = manifest_tests - scheme_tests
           extra = scheme_tests - manifest_tests
           unless missing.empty?
@@ -66,30 +101,47 @@ jobs:
             abort "Shared scheme registers test suites not in Package.swift: #{extra.join(', ')}"
           end
 
-          app_buildable = project[/path = "([^"]+\.app)"; sourceTree = BUILT_PRODUCTS_DIR;/, 1]
+          app_paths = project.scan(/path\s*=\s*"([^"]+\.app)"/).flatten.uniq
+          abort "project.pbxproj must declare exactly one .app product (found #{app_paths.inspect})" unless app_paths.size == 1
+          app_buildable = app_paths.first
+          product_ref = project[/path\s*=\s*"#{Regexp.escape(app_buildable)}"\s*;\s*sourceTree\s*=\s*BUILT_PRODUCTS_DIR;/, 0]
+          abort "#{app_buildable} is not a BUILT_PRODUCTS_DIR product in project.pbxproj" unless product_ref
           scheme_app = scheme[/<BuildActionEntry\b.*?BuildableName\s*=\s*"([^"]+\.app)"/m, 1]
           unless scheme_app == app_buildable
             abort "Shared scheme app BuildableName '#{scheme_app}' != project product '#{app_buildable}'"
           end
-          unless scheme.include?('BuildableName = "SpiceClientUITests.xctest"')
+          unless scheme =~ /BuildableName\s*=\s*"SpiceClientUITests\.xctest"/
             abort "Shared scheme must keep the SpiceClientUITests test target"
           end
           puts "Shared scheme covers #{scheme_tests.size} package test suites and app '#{scheme_app}'"
           RUBY
 
       - name: Select Xcode
+        timeout-minutes: 20
         run: |
           if [ -n "${{ vars.XCODE_PATH }}" ]; then sudo xcode-select -s "${{ vars.XCODE_PATH }}"; fi
+          # Xcode 26+ ships the Metal compiler as a separate component. A missing toolchain must
+          # fail here, not with a confusing error during the build.
+          xcodebuild -downloadComponent MetalToolchain
           xcodebuild -version
-          xcodebuild -downloadComponent MetalToolchain || true
+          sw_vers
+          {
+            echo "### Toolchain"
+            echo '```'
+            xcodebuild -version
+            sw_vers
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test SpiceKit
+        timeout-minutes: 30
         working-directory: Packages/SpiceKit
         run: swift test
 
       # build-for-testing compiles the app and every test target registered in the shared
       # scheme (SpiceClientTests, SpiceClientUITests and the package suites).
       - name: Build app and test targets
+        timeout-minutes: 45
         run: |
           set -o pipefail
           mkdir -p build
@@ -106,6 +158,7 @@ jobs:
       # accessibility session; keep them out of the per-PR gate (run locally or in a separate
       # job) so runner limitations do not block merges.
       - name: Run hosted app tests
+        timeout-minutes: 30
         run: |
           set -o pipefail
           xcodebuild -project SpiceClient.xcodeproj -scheme SpiceClient -configuration Debug \
@@ -122,12 +175,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Require a GitHub-hosted runner
+        timeout-minutes: 2
         if: runner.environment != 'github-hosted'
         run: |
           echo "::error::This workflow must run on a GitHub-hosted runner (got '${{ runner.environment }}')"
           exit 1
 
       - name: Check out
+        timeout-minutes: 5
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -139,11 +194,13 @@ jobs:
           git checkout -q FETCH_HEAD
 
       - name: Select Xcode
+        timeout-minutes: 20
         run: |
           if [ -n "${{ vars.XCODE_PATH }}" ]; then sudo xcode-select -s "${{ vars.XCODE_PATH }}"; fi
+          xcodebuild -downloadComponent MetalToolchain
           xcodebuild -version
-          xcodebuild -downloadComponent MetalToolchain || true
 
       - name: Build Release DMG (smoke, no publish)
+        timeout-minutes: 45
         run: |
-          scripts/make-dmg.sh --skip-tests --archs arm64 --version 0.0.0-ci --output build/ci
+          scripts/make-dmg.sh --skip-tests --archs arm64 --version 0.0.0 --output build/ci
