@@ -1,12 +1,12 @@
-# Homebrew cask for MacOS Spice Client. The release workflow updates `version` and
-# `sha256` whenever a stable version tag is pushed.
-#
-# This fork (TUTARI-LATAM) has not published a release yet, so the version/checksum below are
-# placeholders and `brew install` fails with a 404 until the first stable tag exists. The
-# release workflow refuses to update this cask unless its URL points at this repository.
+# Homebrew cask for MacOS Spice Client. On a stable release the workflow updates `version`,
+# `sha256` and the fork-release-status marker below. `scripts/check-cask.sh` asserts that the
+# url/homepage still point at this repository before a release is published or this file is
+# rewritten.
 #
 #   brew tap TUTARI-LATAM/macos-spice-client https://github.com/TUTARI-LATAM/macos-spice-client
 #   brew install --cask macos-spice-client
+#
+# fork-release-status: pending — no published release yet; version/sha256 are placeholders.
 cask "macos-spice-client" do
   version "0.0.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
