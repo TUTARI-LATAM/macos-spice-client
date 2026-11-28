@@ -15,6 +15,27 @@ Los reportes completos, con `file:line`, impacto, fix y esfuerzo, están en
 - [Seguridad](review/03-security.md) — 17 hallazgos
 - [Build/tests/release](review/04-build-tests.md) — 13 hallazgos
 - [Diseño WebDAV/folder sharing](review/05-webdav.md) — diseño completo
+- [QA-01: fixes P0 app/core](review/qa-01.md) — veredicto y hallazgos Q1–Q10
+- [QA-02: build/CI/identidad](review/qa-02.md) — veredicto y hallazgos QA2-01–10
+
+### Estado de la iteración P0 (post-QA)
+
+La primera iteración P0 ya está implementada y revisada:
+
+- **A01** atajos de menú: fix + política pura + tests; QA1 encontró que rompía
+  `ClientHelpTests` y se corrigió (Q1). **GO condicionado a ejecutar los tests hosted en Xcode.**
+- **A02** reconnect: regla neutral `TransportSecurity`, aplicada en todas las ramas; QA1 pidió
+  proteger también `caPEM`/`host-subject`, ya corregido (Q3). **GO.**
+- **Memoria**: caps por canal + presupuesto de 256 MiB + bounds de decoders; QA1 encontró que
+  el bound de ZLIB-GLZ rechazaba RGBA legal, ya corregido con tests positivos (Q2/Q8). **GO.**
+- **CI/identidad**: cask/README a TUTARI-LATAM, guard de cask, dry-run sin tag, scheme
+  completo, tests hosted en CI y smoke DMG. QA2 dio **GO**; quedan QA2-01..04 corregidos y
+  QA2-05/08 como riesgos de primera ejecución.
+- **Tests**: 529 tests de paquete pasan en el merge final; se añadieron tests de HTTP CONNECT,
+  VVFile, budget de memoria y endpoint security.
+
+Siguen abiertos: Q4 (exposición de `port`/`webdav`), Q5/Q6 (modificadores/atajos extra),
+Q10 (presupuesto de decode), CORE-01/02, y la primera ejecución real de CI/Release.
 
 ---
 
