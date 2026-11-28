@@ -91,7 +91,11 @@ final class SpiceClientUITests: XCTestCase {
         let name = app.textFields["ravadaPortalNameField"]
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.click()
-        name.typeText("Test Portal")
+        // typeText()'s embedded space is swallowed by the system input-source switch on
+        // this macOS version, so send the space as its own key event.
+        name.typeText("Test")
+        name.typeKey(.space, modifierFlags: [])
+        name.typeText("Portal")
         let address = app.textFields["ravadaPortalURLField"]
         address.click()
         address.typeText("https://portal.example.invalid/")
@@ -99,10 +103,8 @@ final class SpiceClientUITests: XCTestCase {
         XCTAssertTrue(favorite.exists)
         favorite.click()
         let save = app.buttons["saveRavadaPortal"]
-        for _ in 0..<6 {
-            if save.isHittable { break }
-            app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -350)
-        }
+        // The action bar is fixed below the form: saving must not require scrolling.
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertTrue(save.isHittable)
         save.click()
         XCTAssertTrue(app.buttons["removeRavadaPortal"].exists)
@@ -130,7 +132,11 @@ final class SpiceClientUITests: XCTestCase {
         let name = app.textFields["ravadaPortalNameField"]
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.click()
-        name.typeText("Unsaved draft")
+        // Same XCUITest limitation as above: the space in typeText switches the system
+        // input source instead of reaching the field.
+        name.typeText("Unsaved")
+        name.typeKey(.space, modifierFlags: [])
+        name.typeText("draft")
         app.menuBarItems["File"].click()
         app.menuItems["Connections"].click()
         XCTAssertEqual(name.value as? String, "Unsaved draft")
