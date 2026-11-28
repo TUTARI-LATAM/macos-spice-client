@@ -110,14 +110,14 @@ struct ClipboardToolbarTests {
         #expect(disabled.commandEditingScancode(keyCode: UInt16(kVK_ANSI_V), modifierFlags: .command) == nil)
     }
 
-    @Test func mappedChordReleasesSuperAndNeverRestoresItImmediately() {
-        // The Command Super press is released for the chord and stays suspended; restoring it
-        // here would turn a Command release into a bare Super tap in the guest.
-        #expect(DisplayKeyEquivalentPolicy.controlChordSteps(scancode: 0x2F, superScancode: 0x15B)
-                == [.up(0x15B), .down(0x1D), .down(0x2F), .up(0x2F), .up(0x1D)])
-        // No Super on the wire (e.g. Command forwarding was off when it was pressed).
+    @Test func controlChordStepsReleaseSuperOnlyWhenItIsAlreadyOnTheWire() {
+        // Normal lazy mode: no Super on the wire, so the chord is only Ctrl+key (QA3-01).
         #expect(DisplayKeyEquivalentPolicy.controlChordSteps(scancode: 0x2E, superScancode: nil)
                 == [.down(0x1D), .down(0x2E), .up(0x2E), .up(0x1D)])
+        // Mapping enabled while Command was held (or a non-mapped chord ran first): the Super
+        // press that is already down is released for the chord and re-armed afterwards.
+        #expect(DisplayKeyEquivalentPolicy.controlChordSteps(scancode: 0x2F, superScancode: 0x15B)
+                == [.up(0x15B), .down(0x1D), .down(0x2F), .up(0x2F), .up(0x1D)])
     }
 
     @Test func editingChordsAreNeverSwallowedByTheAppMenu() {
@@ -162,48 +162,115 @@ struct ClipboardToolbarTests {
 
     // MARK: View-level keyboard routing
 
-    @Test func commandEditingMappingSendsCtrlChordAndNeverABareSuperTap() throws {
+    /// QA3-01 regression: with the mapping on, the Command press must not forward Super at all.
+    /// This asserts the whole event stream from Command-down to Command-up, so a bare
+    /// Super down/up pair cannot hide behind a `removeAll()`.
+    @Test func mappedChordsNeverSendSuperToTheGuest() throws {
         let (window, view, delegate) = try makeView(mapsCommandEditing: true)
         defer { window.close() }
         view.flagsChanged(with: try modifierEvent(Self.commandDownFlags, keyCode: kVK_Command, window: window))
-        delegate.events.removeAll()
+        #expect(delegate.events.isEmpty, "Command-down must not forward a Super press in mapping mode")
 
         #expect(view.performKeyEquivalent(with: try keyEvent([.command], characters: "c",
                                                               keyCode: kVK_ANSI_C, window: window)))
+        // A second mapped chord while Command is still held stays Super-free too.
+        #expect(view.performKeyEquivalent(with: try keyEvent([.command], characters: "v",
+                                                              keyCode: kVK_ANSI_V, window: window)))
         view.flagsChanged(with: try modifierEvent([], keyCode: kVK_Command, window: window))
 
-        // Super is released for the chord, Ctrl+C is complete, and releasing Command sends no
-        // restored Super tap (which would open the Windows Start menu / desktop overview).
         #expect(delegate.events == [
-            .keyUp(0x15B), .keyDown(0x1D), .keyDown(0x2E), .keyUp(0x2E), .keyUp(0x1D),
+            .keyDown(0x1D), .keyDown(0x2E), .keyUp(0x2E), .keyUp(0x1D),
+            .keyDown(0x1D), .keyDown(0x2F), .keyUp(0x2F), .keyUp(0x1D),
         ])
+        #expect(!delegate.events.contains(.keyDown(0x15B)))
+        #expect(!delegate.events.contains(.keyUp(0x15B)))
     }
 
-    @Test func superIsRestoredLazilyForTheNextNonMappedCommandChord() throws {
+    /// Super is pressed only when a non-mapped Command chord actually needs modifier state.
+    @Test func superIsPressedLazilyOnlyForANonMappedCommandChord() throws {
         let (window, view, delegate) = try makeView(mapsCommandEditing: true)
         defer { window.close() }
         view.flagsChanged(with: try modifierEvent(Self.commandDownFlags, keyCode: kVK_Command, window: window))
-        delegate.events.removeAll()
         #expect(view.performKeyEquivalent(with: try keyEvent([.command], characters: "v",
                                                               keyCode: kVK_ANSI_V, window: window)))
-        // ⌘⇧V is not an editing chord: the suspended Super press is restored first.
+        // ⌘⇧V is not an editing chord: Super is pressed immediately before its key-down.
         #expect(view.performKeyEquivalent(with: try keyEvent([.command, .shift], characters: "V",
                                                               keyCode: kVK_ANSI_V, window: window)))
+        view.flagsChanged(with: try modifierEvent([], keyCode: kVK_Command, window: window))
         #expect(delegate.events == [
-            .keyUp(0x15B), .keyDown(0x1D), .keyDown(0x2F), .keyUp(0x2F), .keyUp(0x1D),
+            .keyDown(0x1D), .keyDown(0x2F), .keyUp(0x2F), .keyUp(0x1D),
             .keyDown(0x15B), .keyDown(0x2F),
+            // Releasing Command drains the keys AppKit suppressed a key-up for, then Super.
+            .keyUp(0x2F), .keyUp(0x15B),
         ])
     }
 
-    @Test func defaultMappingKeepsSuperEditingChords() throws {
+    @Test func defaultMappingKeepsEagerSuperForwarding() throws {
         let (window, view, delegate) = try makeView(mapsCommandEditing: false)
         defer { window.close() }
         view.flagsChanged(with: try modifierEvent(Self.commandDownFlags, keyCode: kVK_Command, window: window))
-        delegate.events.removeAll()
         #expect(view.performKeyEquivalent(with: try keyEvent([.command], characters: "v",
                                                               keyCode: kVK_ANSI_V, window: window)))
-        // The default path is unchanged: Super is held, V is forwarded as Super+V.
-        #expect(delegate.events == [.keyDown(0x2F)])
+        view.flagsChanged(with: try modifierEvent([], keyCode: kVK_Command, window: window))
+        // The default path is unchanged: Super is pressed with Command and V follows as Super+V.
+        #expect(delegate.events == [
+            .keyDown(0x15B), .keyDown(0x2F), .keyUp(0x2F), .keyUp(0x15B),
+        ])
+    }
+
+    // MARK: Session scope (QA3-02)
+
+    @Test func clipboardToggleIsSessionScopedAndNeverPersisted() throws {
+        let suite = "clipboard-toolbar-scope-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let general = AppSettings(defaults: defaults)
+        #expect(!general.shareClipboard)
+        let first = SessionController(profile: ConnectionProfile(host: "first.example.invalid"),
+                                      settings: general)
+        let second = SessionController(profile: ConnectionProfile(host: "second.example.invalid"),
+                                       settings: general)
+        defer { first.stop(); second.stop() }
+        #expect(!first.clipboardSharing.isEnabled)
+        #expect(!second.clipboardSharing.isEnabled)
+
+        first.clipboardSharing.isEnabled = true
+        #expect(first.clipboardSharing.isEnabled)
+        #expect(!second.clipboardSharing.isEnabled, "A session toggle must not reach other open sessions")
+        #expect(!general.shareClipboard, "The session toggle must not write the General setting")
+        #expect(!AppSettings(defaults: defaults).shareClipboard, "The session toggle must not persist")
+
+        // General changes still work as the default for sessions that never overrode it.
+        general.shareClipboard = true
+        #expect(second.clipboardSharing.isEnabled)
+    }
+
+    @Test func sessionClipboardChoiceSurvivesReconnectCarryOver() throws {
+        let settings = isolatedSettings()
+        let context = ReconnectContext(attempt: 1,
+                                       carryOver: SessionCarryOver(clipboardSharing: true))
+        let controller = SessionController(profile: ConnectionProfile(host: "reconnect.example.invalid"),
+                                           settings: settings, reconnect: context)
+        defer { controller.stop() }
+        #expect(controller.clipboardSharing.isEnabled)
+        #expect(!settings.shareClipboard, "The carried session choice is not a General preference")
+    }
+
+    // MARK: Mapping preference scope (QA3-03)
+
+    @Test func commandEditingMappingAppliesToNewSessionsFromTheirSettings() throws {
+        let off = isolatedSettings()
+        let disabled = SessionController(profile: ConnectionProfile(host: "mapping-off.example.invalid"),
+                                         settings: off)
+        defer { disabled.stop() }
+        #expect(try #require(disabled.displayView).mapsCommandEditingToControl == false)
+
+        let on = isolatedSettings()
+        on.mapCommandEditingToControl = true
+        let enabled = SessionController(profile: ConnectionProfile(host: "mapping-on.example.invalid"),
+                                        settings: on)
+        defer { enabled.stop() }
+        #expect(try #require(enabled.displayView).mapsCommandEditingToControl)
     }
 
     // MARK: Helpers
@@ -224,6 +291,9 @@ struct ClipboardToolbarTests {
         window.isReleasedWhenClosed = false
         window.contentView = view
         #expect(window.makeFirstResponder(view))
+        // Setup noise: becoming first responder syncs Caps Lock. Tests below assert the whole
+        // stream starting at Command-down, so they must not clear events afterwards.
+        delegate.events.removeAll()
         return (window, view, delegate)
     }
 

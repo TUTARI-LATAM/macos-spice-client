@@ -57,6 +57,9 @@ final class SessionController: RemoteDisplayViewDelegate {
     var powerError: String?
     private(set) var powerBusy = false
     let smartcard: SmartcardController
+    /// Effective clipboard sharing for this session: the General default until the user
+    /// chooses otherwise from the session toolbar, then a nonpersistent session override.
+    let clipboardSharing: ClipboardSharingPreference
     @ObservationIgnored let clipboard: ClipboardController
     let audio: AudioController
     let files: FileTransferController
@@ -98,7 +101,10 @@ final class SessionController: RemoteDisplayViewDelegate {
         self.session = session
         self.usb = USBController(session: session, profile: profile)
         self.smartcard = SmartcardController(session: session, usb: usb)
-        self.clipboard = ClipboardController(session: session, settings: settings)
+        let clipboardSharing = ClipboardSharingPreference(
+            settings: settings, sessionOverride: reconnect?.carryOver.clipboardSharing)
+        self.clipboardSharing = clipboardSharing
+        self.clipboard = ClipboardController(session: session, sharing: clipboardSharing)
         self.audio = AudioController(session: session, settings: settings)
         self.files = FileTransferController(session: session)
         if let renderer = try? MetalRenderer() {
@@ -408,12 +414,14 @@ final class SessionController: RemoteDisplayViewDelegate {
         return false
     }
 
-    /// What to bring back after reconnecting: shared devices, discs, card, microphone.
+    /// What to bring back after reconnecting: shared devices, discs, card, microphone and the
+    /// session-scoped clipboard choice.
     private func currentCarryOver() -> SessionCarryOver {
         guard connectedAt != nil else { return reconnect?.carryOver ?? SessionCarryOver() }
         return SessionCarryOver(usbDevices: usb.restorableDeviceIDs, isos: usb.restorableISOs,
                                 smartcardReader: smartcard.restorableReader,
-                                microphone: audio.microphoneEnabled)
+                                microphone: audio.microphoneEnabled,
+                                clipboardSharing: clipboardSharing.sessionOverride)
     }
 
     private func restoreCarryOver() {
@@ -527,12 +535,6 @@ final class SessionController: RemoteDisplayViewDelegate {
             view.releasePointerLock()
             view.releaseAllInput()
         }
-    }
-
-    /// Applies the opt-in ⌘C/⌘V/⌘X → Ctrl+C/V/X mapping to every display head, so a
-    /// preference changed while the session is open takes effect without reconnecting.
-    func setCommandEditingMapping(_ enabled: Bool) {
-        for view in displays?.allViews ?? [] { view.mapsCommandEditingToControl = enabled }
     }
 
     func toggleFullscreen() {

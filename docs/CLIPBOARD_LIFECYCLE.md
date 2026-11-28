@@ -48,11 +48,14 @@ socket. Agent replacement still retires queued old-agent work.
 
 The session toolbar has a Clipboard menu next to Files and Microphone. It reports whether the
 guest agent advertises clipboard-by-demand (distinguishing a missing agent from one that does
-not offer the capability), and toggles the session's effective `shareClipboard` snapshot
-without opening Settings. The preference snapshot is respected: a Ravada session override
-stays nonpersistent. The default remains off. Turning it on revokes stale queued delivery and
-polls immediately, so the current Mac clipboard is offered without waiting for the 500 ms
-timer; the long-lived poll remains the fallback.
+not offer the capability), and toggles sharing **for that session only**. The General
+`shareClipboard` setting is the default; the toolbar choice is a nonpersistent session override
+(`ClipboardSharingPreference`) that does not write UserDefaults, does not affect other open
+sessions and is carried across reconnect in `SessionCarryOver`. Once overridden, later General
+changes do not touch that session. The effective default remains off. Turning sharing on — from
+the toolbar or by a General change while the session still follows it — revokes stale queued
+delivery and polls immediately, so the current Mac clipboard is offered without waiting for the
+500 ms timer; the long-lived poll remains the fallback.
 
 Guests paste with their own shortcut. Command is forwarded as Windows/Super, so ⌘V is not
 Ctrl+V in Windows/Linux guests and the app documents that instead of silently remapping keys.
@@ -62,16 +65,22 @@ with the mapping). This closes the A01 hole where the Edit menu's Copy/Paste cou
 guest's copy and paste.
 
 The optional "Send ⌘C, ⌘V and ⌘X as Ctrl+C, Ctrl+V and Ctrl+X" setting is off by default,
-requires Command forwarding, and maps only plain Command chords; it releases the Super press
-for the chord and restores it lazily on the next non-mapped Command chord, so releasing Command
-never looks like a bare Super tap (Start menu / desktop overview) to the guest. App-menu and
-reserved chords keep the A01 routing (`DisplayKeyEquivalentPolicy.route`), so the mapping never
-fires for `.app`/`.appKit`.
+requires Command forwarding, and maps only plain Command chords. It is read when a session
+starts, so like Command forwarding it applies to new sessions. While it is on, the Command
+press does **not** forward Super eagerly: a mapped chord sends only Ctrl+key, so the guest never
+sees a bare Windows-key down/up pair (Start menu / desktop overview) before its paste (QA3-01).
+A non-mapped Command chord lazily presses Super immediately before its key-down, and Command
+release sends Super up only if it was actually pressed. Mapping-mode consequences: Command
+alone and Command+click no longer forward a Super press (they are not guest chords), while all
+Super shortcuts still work through the lazy press. App-menu and reserved chords keep the A01
+routing (`DisplayKeyEquivalentPolicy.route`), so the mapping never fires for `.app`/`.appKit`.
 
 Live-only checks still pending (no real guest available for this change): with the agent
 running, enabling sharing from the toolbar offers text copied before the toggle and pastes
-both ways; with the mapping setting on, ⌘V pastes in a Windows guest; with it off, ⌘C/⌘V still
-arrive as Super+C/Super+V; and the Edit-menu-less app does not swallow ⌘C/⌘V in the Mac app.
+both ways while another session stays unaffected; the toolbar choice survives reconnect; with
+the mapping setting on, ⌘V/⌘C/⌘X paste/copy in a Windows and a Linux guest with no Start
+menu/Activities flash; with it off, ⌘C/⌘V still arrive as Super+C/Super+V; and the app's Edit
+menu does not swallow ⌘C/⌘V in the Mac app.
 
 ## Images and evidence
 

@@ -39,12 +39,12 @@ final class RemoteDisplayView: NSView {
 
     private(set) var isPointerLocked = false
     private var pressedScancodes: Set<UInt16> = []
-    /// Command scancode currently held on the guest wire (for the opt-in editing mapping).
+    /// Command scancode currently held on the guest wire as Super (QA3-01 lazy mode).
     private var sentCommandScancode: UInt16?
-    /// Command is physically held but its Super press is only suspended: a mapped chord
-    /// released it, and it is restored on the next non-mapped chord. Never restored during
-    /// release, so releasing Command never looks like a bare Super tap to the guest.
-    private var suspendedCommandScancode: UInt16?
+    /// Physical Command key held while the opt-in editing mapping is on: its Super press is
+    /// deliberately withheld until a non-mapped Command chord actually needs modifier state.
+    /// Sending it at Command-down would make every mapped chord a bare Windows-key tap.
+    private var pendingCommandScancode: UInt16?
     private var buttons: MouseButtonMask = []
     private var scrollAccumulator = CGPoint.zero
     private var motionRemainder = CGPoint.zero
@@ -371,15 +371,17 @@ final class RemoteDisplayView: NSView {
         case .appKit:
             return super.performKeyEquivalent(with: event)
         case .guest:
-            if hotkeys.action(for: event) == nil,
-               let mapped = policy.commandEditingScancode(keyCode: event.keyCode,
+            if hotkeys.action(for: event) != nil {
+                // A connection-file hotkey is a local action; it must not touch guest keys.
+                keyDown(with: event)
+                return true
+            }
+            if let mapped = policy.commandEditingScancode(keyCode: event.keyCode,
                                                           modifierFlags: event.modifierFlags) {
                 // Repeats must not paste/copy again; the first chord already completed.
                 if !event.isARepeat { sendGuestControlChord(mapped) }
                 return true
             }
-            // A non-mapped Command chord needs the Super key on the wire again.
-            restoreSuspendedCommand()
             keyDown(with: event)
             return true
         }
@@ -387,19 +389,22 @@ final class RemoteDisplayView: NSView {
 
     /// Sends an opt-in ⌘C/⌘V/⌘X as the guest's Control chord.
     ///
-    /// The physical Command key is still held and was already forwarded as Super. That Super
-    /// press is released for this chord and restored lazily by `restoreSuspendedCommand()`, so
-    /// the guest sees a clean Ctrl+key and releasing Command never produces a bare Super tap.
-    /// The synthetic Control press is a complete press/release pair, so no state outlives it.
+    /// In lazy mode the Command press was never forwarded, so a mapped chord sends only the
+    /// Ctrl press/key/release and the guest never sees a bare Super tap. If Super *is* already
+    /// on the wire (mapping was turned on while Command was held, or a non-mapped chord ran
+    /// first), it is released for this chord and re-armed to be pressed lazily again. The
+    /// synthetic Control press is a complete press/release pair, so no state outlives the call.
     private func sendGuestControlChord(_ key: UInt16) {
         var superToRelease: UInt16?
         if let command = sentCommandScancode {
             if pressedScancodes.contains(command) {
                 pressedScancodes.remove(command)
                 superToRelease = command
-                suspendedCommandScancode = command
             }
             sentCommandScancode = nil
+            // The physical Command key is still held; only press Super again if a later
+            // non-mapped chord needs it.
+            pendingCommandScancode = command
         }
         for step in DisplayKeyEquivalentPolicy.controlChordSteps(scancode: key, superScancode: superToRelease) {
             switch step {
@@ -409,10 +414,11 @@ final class RemoteDisplayView: NSView {
         }
     }
 
-    /// Puts the suspended Command Super press back on the wire for a later Command chord.
-    private func restoreSuspendedCommand() {
-        guard let command = suspendedCommandScancode else { return }
-        suspendedCommandScancode = nil
+    /// Presses the withheld Command/Super key before guest input that needs modifier state
+    /// (a non-mapped Command chord). Mapping-off sessions already pressed it on flagsChanged.
+    private func ensureCommandModifierOnWire() {
+        guard let command = pendingCommandScancode, !pressedScancodes.contains(command) else { return }
+        pendingCommandScancode = nil
         sentCommandScancode = command
         pressedScancodes.insert(command)
         delegate?.displayView(self, send: .keyDown(command))
@@ -424,6 +430,9 @@ final class RemoteDisplayView: NSView {
             return
         }
         guard let scancode = Keymap.scancode(forKeyCode: event.keyCode) else { return }
+        // Press Super only once this really is a guest key, so an unmapped key cannot leave a
+        // bare Super down/up pair behind in lazy mapping mode.
+        ensureCommandModifierOnWire()
         pressedScancodes.insert(scancode)
         delegate?.displayView(self, send: .keyDown(scancode))
     }
@@ -452,15 +461,20 @@ final class RemoteDisplayView: NSView {
             delegate?.displayView(self, send: .keyUp(scancode))
             return
         }
-        if (keyCode == kVK_Command || keyCode == kVK_RightCommand) && !sendsCommandToGuest { return }
+        let isCommand = keyCode == kVK_Command || keyCode == kVK_RightCommand
+        if isCommand && !sendsCommandToGuest { return }
         guard let mask = Self.modifierMasks[keyCode] else { return }
         let isDown = event.modifierFlags.rawValue & mask != 0
-        if !isDown, keyCode == kVK_Command || keyCode == kVK_RightCommand {
-            // AppKit never delivers keyUp for keys released while ⌘ is held: release them now.
-            for scancode in pressedScancodes where !Self.modifierScancodes.contains(scancode) {
-                pressedScancodes.remove(scancode)
-                delegate?.displayView(self, send: .keyUp(scancode))
+        if isCommand {
+            if !isDown {
+                // AppKit never delivers keyUp for keys released while ⌘ is held: release them now.
+                for pressed in pressedScancodes where !Self.modifierScancodes.contains(pressed) {
+                    pressedScancodes.remove(pressed)
+                    delegate?.displayView(self, send: .keyUp(pressed))
+                }
             }
+            updateCommandModifier(isDown: isDown, scancode: scancode)
+            return
         }
         if isDown, !pressedScancodes.contains(scancode) {
             pressedScancodes.insert(scancode)
@@ -469,15 +483,32 @@ final class RemoteDisplayView: NSView {
             pressedScancodes.remove(scancode)
             delegate?.displayView(self, send: .keyUp(scancode))
         }
-        if keyCode == kVK_Command || keyCode == kVK_RightCommand {
-            if isDown {
+    }
+
+    /// Tracks the physical Command key and its Super press on the guest wire.
+    ///
+    /// Mapping mode withholds Super at press time (QA3-01): mapped chords must be clean Ctrl
+    /// chords, and the guest must not receive a Windows-key down/up pair with no guest key in
+    /// between (which opens Start/Activities and can eat the paste). Non-mapped Command chords
+    /// ask for the withheld press through `ensureCommandModifierOnWire()`.
+    private func updateCommandModifier(isDown: Bool, scancode: UInt16) {
+        if isDown {
+            if mapsCommandEditingToControl {
+                pendingCommandScancode = scancode
+            } else if !pressedScancodes.contains(scancode) {
+                pressedScancodes.insert(scancode)
                 sentCommandScancode = scancode
-            } else {
-                // A suspended Super press is already up on the wire; do not send a bare tap.
-                sentCommandScancode = nil
-                suspendedCommandScancode = nil
+                delegate?.displayView(self, send: .keyDown(scancode))
             }
+            return
         }
+        if let command = sentCommandScancode, pressedScancodes.contains(command) {
+            pressedScancodes.remove(command)
+            delegate?.displayView(self, send: .keyUp(command))
+        }
+        // Never send a Super key-up that was not paired with an actual key-down.
+        sentCommandScancode = nil
+        pendingCommandScancode = nil
     }
 
     // MARK: Focus
@@ -508,7 +539,7 @@ final class RemoteDisplayView: NSView {
         }
         pressedScancodes.removeAll()
         sentCommandScancode = nil
-        suspendedCommandScancode = nil
+        pendingCommandScancode = nil
         for button in [MouseButton.left, .middle, .right, .side, .extra] where buttons.contains(MouseButtonMask(button: button)) {
             buttons.remove(MouseButtonMask(button: button))
             delegate?.displayView(self, send: .release(button, buttons: buttons))
