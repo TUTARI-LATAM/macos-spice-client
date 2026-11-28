@@ -102,6 +102,9 @@ xcodebuild -project SpiceClient.xcodeproj -scheme SpiceClient \
 
 # Open a .vv file with a debug build
 open -a "$(xcodebuild -scheme SpiceClient -showBuildSettings | awk '/ BUILT_PRODUCTS_DIR/{print $3}')/SpiceClient.app" Fixtures/sample.vv
+
+# Release DMG (tests, universal build, signature checks, .sha256)
+scripts/make-dmg.sh --version 0.2.0
 ```
 
 Before declaring any task done:

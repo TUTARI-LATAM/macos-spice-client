@@ -1,0 +1,214 @@
+# Builds y DMG
+
+Esta guía cubre el build local, la generación del `.dmg` y las reglas para que los builds sigan
+siendo reproducibles y verificables con el tiempo.
+
+---
+
+## 1. Requisitos
+
+- macOS 26 (Tahoe) o posterior.
+- Xcode 26 o posterior, seleccionado con `xcode-select`:
+
+  ```bash
+  sudo xcode-select -s /Applications/Xcode.app
+  xcodebuild -version
+  ```
+
+- Componente **Metal Toolchain** de Xcode:
+
+  ```bash
+  xcodebuild -downloadComponent MetalToolchain
+  ```
+
+- `swift` y `hdiutil` disponibles (vienen con macOS/Xcode).
+- Para firmar/notarizar con Developer ID (opcional): certificado en el llavero y credenciales
+  de notarización. El proyecto usa firma ad-hoc por defecto.
+
+> Si `xcodebuild` dice “requires Xcode”, estás usando Command Line Tools. El build de la app
+> necesita Xcode completo; `swift test` del paquete puede funcionar con CLT, pero Swift Testing
+> requiere el toolchain de Xcode.
+
+---
+
+## 2. Build local + DMG
+
+```bash
+# Desde la raíz del repo
+scripts/make-dmg.sh --version 0.2.0
+```
+
+Salida:
+
+```
+build/MacOS-Spice-Client-0.2.0.dmg
+build/MacOS-Spice-Client-0.2.0.dmg.sha256
+```
+
+El script hace, en orden:
+
+1. `swift test` en `Packages/SpiceKit` (salvo `--skip-tests`).
+2. `xcodebuild` Release, universal `arm64 x86_64`, con `MARKETING_VERSION` y
+   `CURRENT_PROJECT_VERSION` inyectados.
+3. Falla si el log contiene warnings de Swift (`archivo.swift:línea:columna: warning`).
+4. Verifica la firma ad-hoc y que la build no tenga `get-task-allow`.
+5. Copia el `.app` y un enlace a `/Applications` a un staging directory.
+6. Crea un DMG `UDZO` (HFS+) con `hdiutil`, con reintentos por “Resource busy”.
+7. Verifica el DMG, calcula SHA-256 y escribe el `.sha256`.
+
+Opciones:
+
+```bash
+scripts/make-dmg.sh --help
+
+scripts/make-dmg.sh --archs arm64              # build local más rápido
+scripts/make-dmg.sh --version 0.2.0-beta.1    # pre-release
+scripts/make-dmg.sh --skip-tests               # empaquetar sin correr tests
+scripts/make-dmg.sh --app /path/to/App.app     # empaquetar una app ya compilada
+scripts/make-dmg.sh --output /tmp/dmg          # otro directorio de salida
+```
+
+`--app` sirve para CI o para reempaquetar un build ya firmado. En ese modo se lee la versión de
+`CFBundleShortVersionString` si no se pasa `--version`.
+
+---
+
+## 3. Verificar el DMG
+
+```bash
+cd build
+shasum -a 256 -c MacOS-Spice-Client-0.2.0.dmg.sha256
+hdiutil verify MacOS-Spice-Client-0.2.0.dmg
+```
+
+Para inspeccionar el contenido:
+
+```bash
+hdiutil attach -nobrowse -readonly MacOS-Spice-Client-0.2.0.dmg
+ls /Volumes/"MacOS Spice Client"
+hdiutil detach /Volumes/"MacOS Spice Client"
+```
+
+Comprobar la firma:
+
+```bash
+codesign --verify --deep --strict --verbose=2 "build/DerivedData/Build/Products/Release/MacOS Spice Client.app"
+codesign -d --entitlements :- "build/DerivedData/Build/Products/Release/MacOS Spice Client.app"
+lipo -archs "build/DerivedData/Build/Products/Release/MacOS Spice Client.app/Contents/MacOS/MacOS Spice Client"
+```
+
+Debe mostrar `arm64 x86_64` y **no** debe contener `get-task-allow`.
+
+---
+
+## 4. Release por tag (CI)
+
+El workflow [`release.yml`](../.github/workflows/release.yml) ya existe y se dispara con tags:
+
+```bash
+git tag 0.2.0
+git push origin 0.2.0
+```
+
+Hace:
+
+- tests del paquete;
+- build Release universal;
+- comprobación de warnings, firma y entitlements;
+- DMG + `.sha256`;
+- GitHub Release (pre-release si el tag tiene sufijo, p. ej. `0.2.0-beta.1`);
+- actualización del cask `Casks/macos-spice-client.rb` (solo releases estables).
+
+El workflow usa `MACOS_RUNNER` (por defecto `macos-26`) y `XCODE_PATH` (opcional) como variables
+del repositorio. Para builds estables, fijar ambos en lugar de depender del runner “latest”.
+
+> **Antes del primer release de TUTARI:** el cask sigue apuntando a
+> `github.com/pawelwiecaszek/...`. El workflow actualiza `version`/`sha256`, pero no la URL. Si
+> publicas en TUTARI, `brew install` descargará el DMG del upstream y el checksum no coincidirá.
+> Cambia `url` y `homepage` en el cask, y los enlaces del README. Ver
+> [`docs/PROXMOX.md`](PROXMOX.md) §5.
+
+---
+
+## 5. Builds estables a lo largo del tiempo
+
+Recomendaciones prácticas:
+
+1. **Un tag = un binario.** No reconstruyas un tag antiguo y publiques otro DMG con el mismo
+   número. Si hay que corregir, sube `0.2.1`.
+2. **Fija el toolchain.** Anota la versión de Xcode/macOS usada en las notas del release. Usa
+   `XCODE_PATH` y un runner fijo (`macos-26`, no `macos-latest`).
+3. **Fija el commit.** El DMG debe corresponder a un commit identificable; el workflow parte del
+   tag.
+4. **Publica siempre el SHA-256.** El script y el workflow lo generan; el cask lo verifica.
+5. **Conserva los DMG.** GitHub Releases es el archivo; no dependas de rebuilds.
+6. **Prueba el DMG, no solo el `.app`.** Monta la imagen, arrastra a Applications y abre desde
+   ahí; así detectas problemas de firma/cuarentena.
+7. **Gatekeeper.** La app es ad-hoc y no notarizada: el primer arranque requiere
+   **Ajustes del Sistema › Privacidad y seguridad › Abrir igualmente**. No prometas una
+   experiencia sin ese paso hasta tener Developer ID + notarización.
+8. **No guardes secretos en el repo.** Tickets `.vv`, tokens de Proxmox, CA privadas y
+   certificados de producción no van en fixtures ni logs.
+
+### Reproducibilidad
+
+Xcode no genera binarios bit-a-bit reproducibles de forma sencilla. Lo que sí se puede fijar:
+
+- versión de Xcode,
+- versión de macOS del runner,
+- commit/tag,
+- flags (`ARCHS`, `ONLY_ACTIVE_ARCH=NO`),
+- versión de marketing y build number.
+
+Para auditoría, guarda el log de `xcodebuild` y el SHA-256. Si más adelante se necesita
+reproducibilidad estricta, hay que evaluar `ZERO_AR_DATE`, orden de archivos y el toolchain;
+no es un objetivo de este cambio.
+
+---
+
+## 6. Firma y notarización (opcional)
+
+Hoy el proyecto usa firma **ad-hoc** (`CODE_SIGN_IDENTITY=-`) y no está notarizado. Es válido
+para uso interno, pero no para distribución pública sin fricción.
+
+Para distribución con Developer ID:
+
+1. Crear certificado **Developer ID Application**.
+2. Compilar con `CODE_SIGN_IDENTITY="Developer ID Application: …"` y `DEVELOPMENT_TEAM=…`.
+3. Firmar el `.app` con hardened runtime y entitlements.
+4. Notarizar con `notarytool` y hacer `stapler staple` al DMG o al `.app`.
+5. Verificar con `spctl --assess --type execute`.
+
+Esto no está implementado en el workflow actual; si se quiere, hacerlo en un workflow separado
+con secretos (`APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD` o API key) y no en el
+build local.
+
+---
+
+## 7. Troubleshooting
+
+| Síntoma | Causa / solución |
+|---|---|
+| `xcodebuild: error: requires Xcode` | `xcode-select` apunta a Command Line Tools; selecciona Xcode.app |
+| `MetalToolchain` no encontrado | `xcodebuild -downloadComponent MetalToolchain` |
+| `hdiutil: create failed - Resource busy` | El script reintenta 5 veces; si persiste, reinicia `diskimages-helper` o el Mac |
+| `hdiutil: Operation not permitted` | Sandbox/entorno restringido; ejecuta en una terminal normal |
+| `codesign --verify` falla | La app no se firmó ad-hoc; usa el build del script o firma con `codesign -s -` |
+| Gatekeeper bloquea la app | Firma ad-hoc sin notarizar; usar “Abrir igualmente” tras verificar SHA-256 |
+| El cask descarga otro binario | La URL del cask apunta al upstream; ver §4 |
+| `swift test` falla por `TestingMacros` | Usa Xcode completo, no solo Command Line Tools |
+
+---
+
+## 8. Checklist antes de publicar
+
+- [ ] `scripts/make-dmg.sh --version X.Y.Z` termina sin warnings.
+- [ ] `shasum -a 256 -c …dmg.sha256` pasa.
+- [ ] `hdiutil verify` pasa.
+- [ ] `codesign --verify --deep --strict` pasa.
+- [ ] `lipo -archs` muestra `arm64 x86_64`.
+- [ ] La app abre desde el DMG montado y conecta a una VM de prueba.
+- [ ] El tag coincide con `MARKETING_VERSION`.
+- [ ] El cask apunta al repo correcto y al DMG correcto.
+- [ ] El release incluye `.dmg` y `.dmg.sha256`.
+- [ ] No hay tickets, tokens ni CA privadas en el repo.

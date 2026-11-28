@@ -73,5 +73,5 @@ Claude outputs/
 *.vv
 !Packages/SpiceKit/Tests/Fixtures/vv/*.vv
 
-# Local helper scripts (not published)
-scripts/
+# Local-only helper scripts (the DMG build script is intentionally tracked)
+scripts/local/

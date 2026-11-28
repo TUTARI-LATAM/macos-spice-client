@@ -1,0 +1,225 @@
+# Integración con Proxmox VE
+
+**Estado:** auditoría del 2026-11-28, commit `5374b9d`.  
+**Objetivo:** que abrir la consola de una VM desde el Mac sea tan fiable como desde la UI web,
+sin depender de descargar y abrir un `.vv` a mano.
+
+---
+
+## 1. Qué hace hoy la app
+
+La app ya tiene una integración bastante completa, no solo “abrir el `.vv`”:
+
+| Función | Implementación |
+|---|---|
+| Listar VMs del clúster | `GET /api2/json/cluster/resources?type=vm` |
+| Estado detallado (incl. pausada) | `GET /nodes/{node}/qemu/{vmid}/status/current` |
+| Encender/apagar/reiniciar/pausar | `POST /nodes/{node}/qemu/{vmid}/status/{action}` |
+| Ticket SPICE nuevo | `POST /nodes/{node}/qemu/{vmid}/spiceproxy` con `proxy=<host>` |
+| Parseo del `.vv` generado | `VVFileParser` (mismas validaciones que un archivo descargado) |
+| Auth | API token `PVEAPIToken=user@realm!name=secret` |
+| Token | Keychain (`com.pawelwiecaszek.spiceclient.proxmox-token`) |
+| TLS | CA del clúster + trust de macOS, o pin SHA-256 explícito; sin “skip” |
+| CA del clúster | Se aprende del `.vv` generado por la API (no de un archivo descargado) |
+| Reconexión | Pide un ticket nuevo a la API y reabre la sesión en la misma ventana |
+| Consola manual | Sigue aceptando un `.vv` descargado desde la UI web |
+
+Archivos principales:
+
+- [`ProxmoxClient.swift`](../Packages/SpiceKit/Sources/Proxmox/ProxmoxClient.swift)
+- [`ProxmoxModels.swift`](../Packages/SpiceKit/Sources/Proxmox/ProxmoxModels.swift)
+- [`ProxmoxStore.swift`](../App/Proxmox/ProxmoxStore.swift)
+- [`ProxmoxSettingsView.swift`](../App/Proxmox/ProxmoxSettingsView.swift)
+
+Esto ya es una integración “limpia” en el sentido importante: **no scrapea la UI web**, usa la
+API oficial, pide tickets frescos y valida el `.vv` con el mismo parser que un archivo local.
+
+---
+
+## 2. Bug corregido: la CA se escapaba dos veces
+
+Proxmox devuelve el valor `ca` de `…/spiceproxy` ya escapado para el formato `.vv`:
+
+```perl
+# pve-access-control, PVE::AccessControl::remote_viewer_config
+$cacert =~ s/\n/\\n/g;
+```
+
+El código anterior volvía a escapar `\` y `\n` al construir el `.vv`, produciendo
+`ca=-----BEGIN...\\nMII...`. El parser devolvía un PEM de una sola línea, `PEM.certificates`
+encontraba 0 certificados y la app rechazaba la conexión con “the CA certificate can't be
+read”. El `.vv` descargado desde la web funcionaba porque ya venía escapado una sola vez.
+
+Corrección aplicada en `ProxmoxClient.connectionFileText(from:)`: para `ca`, se convierten los
+`\n` literales en saltos reales **antes** del escaping de GKeyFile. El PEM no contiene `\`, así
+que no se pierde nada, y sigue pasando por las mismas validaciones (ancla única, `host-subject`,
+`secure-channels`). Hay un test de regresión en `ProxmoxTests`.
+
+Referencias: [issue #5](https://github.com/pawelwiecaszek/macos-spice-client/issues/5),
+[PR #6](https://github.com/pawelwiecaszek/macos-spice-client/pull/6).
+
+---
+
+## 3. Cómo funciona el flujo SPICE de Proxmox
+
+Para que la integración sea predecible, conviene tener claro el contrato:
+
+1. La VM debe tener **Display = SPICE** y estar encendida.
+2. La app pide un `.vv` a `POST /nodes/{node}/qemu/{vmid}/spiceproxy`.
+3. Proxmox devuelve, entre otras claves:
+   - `host=pvespiceproxy:<ticket>:<vmid>:<node>::<token>` — destino opaco del CONNECT;
+   - `proxy=http://<proxy-host>:3128` — proxy HTTP de la sesión;
+   - `tls-port=61000` — puerto TLS del proxy;
+   - `ca=...` — CA del clúster, ya escapada;
+   - `host-subject=...`, `secure-channels=...`, `delete-this-file=1`.
+4. La app abre un `CONNECT pvespiceproxy:...` al proxy y, dentro del túnel, TLS contra el
+   puerto 61000. El ticket caduca en decenas de segundos y es de un solo uso.
+5. Para reconectar, **no** se reutiliza el ticket: se pide otro `.vv` a la API.
+
+El parámetro `proxy` de la API es elegido por el cliente: todos los nodos del clúster ejecutan
+`spiceproxy`, así que se puede usar el mismo host de la API (lo que hace la app hoy) o uno
+distinto si hay NAT/reverse proxy. Ver
+[API `spiceproxy`](https://pve.proxmox.com/pve-docs/api-viewer/#/nodes/%7Bnode%7D/qemu/%7Bvmid%7D/spiceproxy)
+y el ejemplo oficial [`spice-example-sh`](https://git.proxmox.com/?p=pve-manager.git;a=blob_plain;f=spice-example-sh;hb=HEAD).
+
+---
+
+## 4. Mejoras recomendadas
+
+### 4.1 Separar “host de API” de “host del proxy SPICE”
+
+Hoy `ProxmoxClient.spiceConnectionFile` envía `proxy=server.host`. Funciona en el caso normal
+(la UI web y la API están en el mismo host), pero falla en despliegues donde:
+
+- la API se publica como `https://pve.example.com:443` detrás de un reverse proxy, y
+- el proxy SPICE está en `pve1.example.com:3128` o en otra IP.
+
+Propuesta:
+
+- Añadir `spiceProxyHost: String?` a `ProxmoxServer` (y un campo en Ajustes › Proxmox).
+- Enviar `proxy=spiceProxyHost ?? server.host`.
+- Si el `.vv` devuelto trae un `proxy` distinto, respetarlo y validarlo con
+  `HTTPConnect.isSafeTarget`.
+- Test: servidor con API `pve.example.com` y proxy `10.0.0.10`; comprobar que el CONNECT va a
+  `pvespiceproxy:...` y el proxy a `10.0.0.10:3128`.
+
+### 4.2 Refrescar el nodo después de una migración
+
+`ProxmoxVMRef` guarda `node` a partir del `.vv`. Si la VM migra en vivo, el nodo cambia y las
+llamadas de estado/power/reconnect pueden ir al nodo equivocado.
+
+Propuesta:
+
+- Antes de una acción o reconexión, resolver `vmid` con `cluster/resources?type=vm` y usar el
+  `node` actual.
+- Si no aparece, devolver un error claro (“la VM ya no está en el clúster o no tienes
+  permisos”).
+- No cachear el nodo más allá de una sesión.
+
+### 4.3 Permisos del token
+
+Mantener el mínimo:
+
+- `VM.Audit` para listar/estado.
+- `VM.PowerMgmt` para start/stop/reboot.
+- `VM.Console` para `spiceproxy`.
+
+En Proxmox con *privilege separation*, el rol debe estar asignado **al token**, no solo al
+usuario. La UI ya lo explica; conviene añadir un test/documento de permisos insuficientes
+(401/403) y un mensaje que diga exactamente qué falta.
+
+### 4.4 TLS y confianza
+
+El comportamiento actual es correcto y estricto:
+
+- CA del `.vv` como ancla adicional (no se desactiva el trust del sistema);
+- `host-subject` cuando está presente;
+- pin de hoja solo tras mostrar la huella al usuario;
+- sin ruta de “skip verification”.
+
+Recomendaciones:
+
+- No aprender la CA de un `.vv` descargado (ya está bien resuelto: solo del `.vv` obtenido por
+  la API ya verificada).
+- Documentar que un certificado ACME sigue funcionando aunque haya CA de clúster.
+- Añadir un test de regresión para “CA inválida → no conectar” y “fingerprint pinneado → solo
+  esa hoja”.
+
+### 4.5 Ticket y reconexión
+
+Ya está bien: ticket nuevo al reconectar, ticket en memoria, `.vv` descargado con
+`delete-this-file`. Recomendaciones:
+
+- No reintentar la autenticación con el mismo ticket.
+- Si la API dice que la VM está apagada/pausada, parar la reconexión y ofrecer “Start”.
+- No pedir el `.vv` hasta justo antes de abrir la sesión (el ticket caduca).
+
+### 4.6 Folder sharing (WebDAV)
+
+Proxmox tiene una opción **Foldersharing** que añade el puerto `org.spice-space.webdav.0`.
+El huésped necesita `spice-webdavd`. El wiki de Proxmox avisa de que el cliente oficial solo lo
+soporta en Linux; eso es una limitación del cliente, no de PVE ni del protocolo.
+
+Para que esta app lo aproveche:
+
+1. Implementar el canal `SPICE_CHANNEL_PORT`/`webdav` (hoy solo está el enum `ChannelName`).
+2. Exponer una carpeta local por WebDAV.
+3. Probar con una VM Proxmox con “Foldersharing” activo y `spice-webdavd` instalado.
+
+Sin eso, no hay forma de que el huésped escriba archivos en el Mac por SPICE. Ver
+[`docs/COMPARACION-SPICE.md`](COMPARACION-SPICE.md) §6.
+
+---
+
+## 5. Identidad del fork y distribución
+
+Este fork todavía se presenta como el proyecto de `pawelwiecaszek`:
+
+| Sitio | Valor actual | Riesgo |
+|---|---|---|
+| `Casks/macos-spice-client.rb` `url`/`homepage` | `github.com/pawelwiecaszek/...` | El workflow publica el DMG en TUTARI, pero el cask descarga el de upstream → checksum distinto |
+| `README.md` instalación/clon | `pawelwiecaszek` | Los usuarios instalan el proyecto equivocado |
+| `PRODUCT_BUNDLE_IDENTIFIER` | `com.pawelwiecaszek.spiceclient` | Colisión de contenedor/Keychain si se instala junto al original |
+| UTI `.vv` (`Info.plist`) | `com.pawelwiecaszek.spiceclient.vv` | Registro duplicado |
+| Logger subsystem | `com.pawelwiecaszek.spiceclient` | Confusión en logs |
+| Keychain service | `com.pawelwiecaszek.spiceclient.proxmox-token` | El token no se comparte con la app original (puede ser deseado) |
+
+Antes del primer release propio, decidir:
+
+- **Opción A (rápida):** mantener bundle ID y solo cambiar cask/README. La app se instala
+  “encima” del original; actualizaciones y contenedor se comparten.
+- **Opción B (limpia):** cambiar bundle ID, UTI, subsystem y Keychain a `com.tutari...`,
+  migrando el token si hace falta. Requiere probar el registro de `.vv` y el sandbox.
+
+El script de DMG no decide esto; solo empaqueta. Ver [`docs/DMG.md`](DMG.md).
+
+---
+
+## 6. Checklist de integración “limpia”
+
+- [x] API oficial, no scraping de la UI web.
+- [x] Token en Keychain, nunca en logs/UserDefaults.
+- [x] `.vv` generado por la API parseado con el mismo validador que uno descargado.
+- [x] CA del clúster como ancla, `host-subject`, sin skip de TLS.
+- [x] Ticket nuevo al reconectar.
+- [x] Reintento acotado para `qmp command … timeout`.
+- [x] Fix del doble escape de `ca`.
+- [ ] Host de proxy SPICE configurable.
+- [ ] Refresco de nodo tras migración.
+- [ ] Folder sharing WebDAV.
+- [ ] Identidad del fork decidida y aplicada.
+- [ ] Test de integración contra un PVE real (token con permisos mínimos, TLS, reconexión).
+
+---
+
+## 7. Pruebas sugeridas contra un PVE real
+
+1. Token con solo `VM.Audit` → la lista funciona; power/console falla con 403 claro.
+2. Token con `VM.Audit` + `VM.PowerMgmt` + `VM.Console` → todo funciona.
+3. VM apagada → “Start” y espera; VM pausada → “Resume”.
+4. Ticket caducado: descargar `.vv`, esperar > 30 s y abrirlo → error de ticket, no crash.
+5. Reconexión: cortar red/vpn, restaurar y comprobar que pide ticket nuevo y vuelve.
+6. VM migrada a otro nodo → el estado/power sigue funcionando (tras implementar 4.2).
+7. Certificado autofirmado → pin tras comparar huella; certificado cambiado → rechazo.
+8. “Foldersharing” activo + `spice-webdavd` → carpeta visible en el huésped (tras implementar
+   WebDAV).

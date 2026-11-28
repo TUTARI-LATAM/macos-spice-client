@@ -20,7 +20,6 @@ concurrency:
 
 env:
   APP_NAME: MacOS Spice Client
-  DMG_PREFIX: MacOS-Spice-Client
 
 jobs:
   release:
@@ -109,21 +108,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           app="build/DerivedData/Build/Products/Release/$APP_NAME.app"
-          stage="build/dmg"
-          rm -rf "$stage" && mkdir -p "$stage"
-          ditto "$app" "$stage/$APP_NAME.app"
-          ln -s /Applications "$stage/Applications"
-          dmg="build/$DMG_PREFIX-$VERSION.dmg"
-          # hdiutil occasionally fails with "Resource busy" on CI machines: retry.
-          for attempt in 1 2 3 4 5; do
-            if hdiutil create -volname "$APP_NAME" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"; then
-              break
-            fi
-            [ "$attempt" = 5 ] && exit 1
-            sleep 5
-          done
-          sha=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
-          echo "$sha  $(basename "$dmg")" > "$dmg.sha256"
+          output=$(scripts/make-dmg.sh --app "$app" --version "$VERSION" \
+            --build-number "$GITHUB_RUN_NUMBER" --output build)
+          printf '%s\n' "$output"
+          dmg=$(printf '%s\n' "$output" | sed -n 's/^dmg_path=//p' | tail -1)
+          sha=$(printf '%s\n' "$output" | sed -n 's/^dmg_sha256=//p' | tail -1)
+          test -n "$dmg" && test -n "$sha"
           echo "path=$dmg" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
 

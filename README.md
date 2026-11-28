@@ -40,7 +40,9 @@ Metal, and the app runs fully sandboxed.
 
 **Sharing with the virtual machine**
 - **Clipboard**: copy and paste text and images in both directions (opt-in in Settings).
-- **Files**: drag files onto the VM's screen to copy them into it.
+- **Files**: drag files onto the VM's screen to copy them into it. SPICE has no guest-to-host
+  file transfer; for files in the other direction, use USB redirection or an ISO. Folder sharing
+  (WebDAV) is not implemented yet — see the [comparison](docs/COMPARACION-SPICE.md) (section 6).
 - **Sound**: guest audio plays on the Mac with low latency; the microphone can be switched
   on per session (it is always off until you allow it).
 - **USB devices**: redirect devices plugged into the Mac to the VM.
@@ -95,6 +97,20 @@ open "build/Build/Products/Release/MacOS Spice Client.app"
 
 The protocol library builds and tests on its own: `cd Packages/SpiceKit && swift test`.
 
+### Build a DMG
+
+`scripts/make-dmg.sh` runs the package tests, builds a universal Release app, checks for Swift
+warnings and code-signature problems, and writes a compressed DMG plus its SHA-256:
+
+```bash
+scripts/make-dmg.sh --version 0.2.0
+# build/MacOS-Spice-Client-0.2.0.dmg (+ .sha256)
+```
+
+Use `--archs arm64` for a quicker local build, or `--app path/to/App.app` to package an app that
+was already built. The full guide (release tags, stable builds, signing) is in
+[docs/DMG.md](docs/DMG.md).
+
 ## Using it with Proxmox VE
 
 1. Set the VM's **Display** to **SPICE** (Hardware › Display).
@@ -116,6 +132,13 @@ your server under **Settings › Proxmox** with an API token (Datacenter › Per
 API Tokens). The token needs **VM.Audit**, **VM.PowerMgmt** and **VM.Console** — for
 example the *PVEVMUser* role on `/vms`. If privilege separation is on, give the role to
 the token itself, not only to its user.
+
+## Documentation
+
+- [Comparison with upstream SPICE and feature gaps](docs/COMPARACION-SPICE.md)
+- [Proxmox VE integration notes](docs/PROXMOX.md)
+- [Building and releasing DMGs](docs/DMG.md)
+- [Multi-agent plan and protocol roadmap](docs/PLAN-EQUIPO.md)
 
 ## License
 
