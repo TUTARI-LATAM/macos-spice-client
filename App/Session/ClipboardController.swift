@@ -316,6 +316,9 @@ final class ClipboardController {
                 guard let self, self.running, !self.stopped else { return }
                 self.revoke()
                 self.observePreference()
+                // Turning sharing on must offer what is already on the Mac clipboard now,
+                // not up to half a second later on the next poll tick.
+                await self.poll()
             }
         }
     }

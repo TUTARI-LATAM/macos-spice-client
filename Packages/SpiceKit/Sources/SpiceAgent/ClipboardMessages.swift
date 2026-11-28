@@ -105,15 +105,20 @@ public enum ClipboardCodec {
     // MARK: Text line endings
 
     /// macOS text → guest: LF → CRLF for guests that announce CRLF line endings (Windows).
+    /// CRLF and a bare CR are treated as one line break first, so a pasteboard that still uses
+    /// old-Mac CRs never sends a stray control character to the guest.
     public static func textToGuest(_ text: String, guestUsesCRLF: Bool) -> [UInt8] {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         return Array((guestUsesCRLF ? normalized.replacingOccurrences(of: "\n", with: "\r\n") : normalized).utf8)
     }
 
-    /// Guest text → macOS: strips trailing NULs and CRLF → LF. Invalid UTF-8 is repaired.
+    /// Guest text → macOS: strips trailing NULs and CRLF/CR → LF. Invalid UTF-8 is repaired.
     public static func textFromGuest(_ bytes: [UInt8]) -> String {
         var trimmed = bytes[...]
         while trimmed.last == 0 { trimmed = trimmed.dropLast() }
-        return String(decoding: trimmed, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+        return String(decoding: trimmed, as: UTF8.self)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
     }
 }

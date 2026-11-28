@@ -19,6 +19,7 @@ final class SecondaryDisplayWindow: NSObject, NSWindowDelegate, RemoteDisplayVie
         view.displayID = display
         view.setAccessibilityLabel(String(localized: "Display \(Int(display) + 1) of \(title)"))
         view.sendsCommandToGuest = settings.sendCommandKeyToGuest
+        view.mapsCommandEditingToControl = settings.mapCommandEditingToControl
         view.hotkeys = HotkeyMatcher(profile: owner.profile)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1024, height: 768),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)

@@ -22,6 +22,22 @@ struct ClipboardControllerLifecycleTests {
         #expect(fixture.board.string(forType: .string) == "Guest text")
     }
 
+    /// The session Clipboard toolbar item flips `shareClipboard`; turning it on must offer
+    /// what is already on the Mac clipboard now, not after the next 500 ms poll tick.
+    @Test func enablingSharingOffersTheCurrentPasteboardImmediately() async throws {
+        let fixture = makeFixture(sharing: false); defer { fixture.close() }
+        fixture.board.setString("already copied", forType: .string)
+        await fixture.controller.poll()
+        #expect(await fixture.probe.actions.isEmpty, "Sharing is off: nothing may be offered")
+
+        fixture.settings.shareClipboard = true
+        // Only yielding runs the preference observer's direct poll; the timer is still asleep.
+        let offered = try #require(await waitForOffer(fixture.probe))
+        #expect(offered == [.utf8Text])
+        await fixture.deliver(.request(selection: .clipboard, type: .utf8Text))
+        #expect(await fixture.probe.actions.last == .provide(.utf8Text, Array("already copied".utf8)))
+    }
+
     @Test func localCopyWinsOverAnOutstandingGuestReply() async {
         let fixture = makeFixture(); defer { fixture.close() }
         fixture.board.setString("before", forType: .string)
@@ -240,9 +256,10 @@ struct ClipboardControllerLifecycleTests {
     }
 
     private func makeFixture(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-                             converter: ClipboardController.ImageConverter? = nil) -> Fixture {
+                             converter: ClipboardController.ImageConverter? = nil,
+                             sharing: Bool = true) -> Fixture {
         let board = NSPasteboard(name: .init("clipboard-lifecycle-\(UUID())"))
-        let settings = AppSettings(persistChanges: false); settings.shareClipboard = true
+        let settings = AppSettings(persistChanges: false); settings.shareClipboard = sharing
         let probe = Probe(), active = ActiveWindow()
         let transport = ClipboardController.Transport(events: { probe.events }, authorization: { await probe.authorization },
             submit: { action, authorization, sharing in await probe.submit(action, authorization: authorization, sharing: sharing) })
@@ -307,6 +324,15 @@ struct ClipboardControllerLifecycleTests {
         }
         func finish(_ bytes: Data?) { waiter?.resume(returning: bytes); waiter = nil }
     }
+    private func waitForOffer(_ probe: Probe) async -> [ClipboardDataType]? {
+        for _ in 0..<10_000 {
+            let actions = await probe.actions
+            if let last = actions.last, case .offer(let types) = last { return types }
+            await Task.yield()
+        }
+        return nil
+    }
+
     private func waitForImage(_ gate: ImageGate) async throws {
         for _ in 0..<10_000 { if await gate.calls == 1 { return }; await Task.yield() }
         throw WaitFailure.timeout

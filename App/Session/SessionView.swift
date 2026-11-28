@@ -74,6 +74,11 @@ struct SessionView: View {
             Text(controller.powerError ?? "")
         }
         .navigationTitle(controller.title)
+        // The opt-in editing mapping is a General preference; apply it to open heads too so
+        // changing it does not require reconnecting the session.
+        .onChange(of: controller.sessionSettings.mapCommandEditingToControl, initial: true) { _, enabled in
+            controller.setCommandEditingMapping(enabled)
+        }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button("Connections", systemImage: "house") {
@@ -93,6 +98,7 @@ struct SessionView: View {
                     USBToolbarItems(usb: controller.usb, connected: controller.phase == .connected)
                 }
                 FileTransferToolbarItem(files: controller.files, connected: controller.phase == .connected)
+                ClipboardToolbarItem(controller: controller, connected: controller.phase == .connected)
                 MicrophoneToolbarItem(audio: controller.audio, connected: controller.phase == .connected)
                 if controller.vmRef != nil {
                     PowerToolbarItem(controller: controller)
