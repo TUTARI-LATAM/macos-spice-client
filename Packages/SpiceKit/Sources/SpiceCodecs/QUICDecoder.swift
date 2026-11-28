@@ -13,6 +13,12 @@ public enum QUICDecoder {
     static let magic: UInt32 = 0x4349_5551
     static let version: UInt32 = 0
 
+    /// Output pixels reserved up front. The declared dimensions are hostile input, so start
+    /// small and grow as rows actually decode.
+    static func initialOutputReservation(pixelCount: Int) -> Int {
+        max(0, min(pixelCount, 64 * 1024))
+    }
+
     public static func decode(_ data: ArraySlice<UInt8>) throws(CodecError) -> PixelBuffer {
         let words = data.count / 4
         guard words > 0 else { throw .truncated }
@@ -176,7 +182,7 @@ public enum QUICDecoder {
             // actually decoded instead of allocating `width * height` up front, so a tiny
             // or truncated stream that declares 64 Mi pixels cannot pin 256 MiB (SEC-03).
             var pixels = [UInt32]()
-            pixels.reserveCapacity(min(width * height, 64 * 1024))
+            pixels.reserveCapacity(QUICDecoder.initialOutputReservation(pixelCount: width * height))
             for row in 0..<height {
                 // residual[-1] starts at 0 on the first row, then carries residual[0] of the row above.
                 for c in 0..<channelCount {
