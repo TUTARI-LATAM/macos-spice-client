@@ -180,7 +180,7 @@ siendo la de `pawelwiecaszek`:
 |---|---|---|
 | `Casks/macos-spice-client.rb` `url`/`homepage` | `github.com/TUTARI-LATAM/...` (corregido) | Ninguno de distribución; TUTARI aún no tiene ningún tag/release, así que `brew install` da 404 hasta el primero |
 | `README.md` instalación/clon | `TUTARI-LATAM` (corregido) | Ninguno; avisa de que todavía no hay release |
-| Workflow de release | Rechaza actualizar el cask si su URL no apunta a `$GITHUB_REPOSITORY` | Evita publicar un cask que instale el DMG de otro repo |
+| Workflow de release | Exige tag en `main`, cask apuntando a `$GITHUB_REPOSITORY` antes de publicar, y `force` para reemplazar un release ya publicado | Evita publicar código/tags antiguos o un cask que instale el DMG de otro repo |
 | `PRODUCT_BUNDLE_IDENTIFIER` | `com.pawelwiecaszek.spiceclient` | Colisión de contenedor/Keychain si se instala junto al original |
 | UTI `.vv` (`Info.plist`) | `com.pawelwiecaszek.spiceclient.vv` | Registro duplicado |
 | Logger subsystem | `com.pawelwiecaszek.spiceclient` | Confusión en logs |
