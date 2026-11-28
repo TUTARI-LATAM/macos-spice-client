@@ -144,4 +144,91 @@ struct ChannelMessageLimitsTests {
         receive.cancel()
         await connection.close()
     }
+
+    // MARK: - Budget bookkeeping and failure paths
+
+    /// The budget is the session-wide hard limit (SEC-02): its default must stay at the
+    /// documented 256 MiB and it must never go negative or grow past its capacity.
+    @Test func budgetCapacityDefaultAndArithmeticAreExact() {
+        #expect(ChannelMemoryBudget.defaultCapacity == 256 * 1024 * 1024)
+        #expect(ChannelConnection.maxMessageSize(for: .display) * 2 == ChannelMemoryBudget.defaultCapacity)
+
+        #expect(ChannelMemoryBudget(capacity: -1).capacity == 0)
+        let zero = ChannelMemoryBudget(capacity: 0)
+        #expect(zero.tryAcquire(0))
+        #expect(zero.tryAcquire(-4))
+        #expect(!zero.tryAcquire(1))
+        #expect(zero.currentUsage == 0)
+
+        let budget = ChannelMemoryBudget(capacity: 100)
+        #expect(budget.tryAcquire(60))
+        #expect(budget.tryAcquire(40))
+        #expect(budget.currentUsage == 100)
+        #expect(budget.peakUsage == 100)
+        #expect(!budget.tryAcquire(1))
+        #expect(budget.currentUsage == 100)
+        budget.release(0)
+        budget.release(-1)
+        #expect(budget.currentUsage == 100)
+        budget.release(60)
+        #expect(budget.currentUsage == 40)
+        // An over-release must clamp at zero: a negative counter would hand out budget
+        // that does not exist and break the bound for later messages.
+        budget.release(1_000)
+        #expect(budget.currentUsage == 0)
+        #expect(budget.peakUsage == 100)
+        #expect(budget.tryAcquire(100))
+    }
+
+    /// The per-channel cap is checked before the aggregate budget is touched, so an
+    /// impossible declaration is reported as `messageTooLarge` and leaves the budget free.
+    @Test func oversizeDeclarationIsRejectedBeforeTheBudgetIsTouched() async throws {
+        let budget = ChannelMemoryBudget(capacity: 1)
+        let (client, server) = await MemoryByteStream.pair()
+        let connection = ChannelConnection(type: .main, id: 0, stream: client, serverCaps: CapabilitySet(bits: []),
+                                           memoryBudget: budget)
+        let oversize = ChannelConnection.maxMessageSize(for: .main) + 1
+        try await server.send(MiniHeader(type: 999, size: oversize).encode())
+        await #expect(throws: ChannelError.messageTooLarge(oversize)) {
+            try await connection.nextMessage()
+        }
+        #expect(budget.currentUsage == 0)
+    }
+
+    /// A declared body that never arrives (server stalls then closes) must give its
+    /// reservation back; otherwise a peer could exhaust the budget without sending bytes.
+    @Test func bodyReadFailureReturnsTheReservation() async throws {
+        let budget = ChannelMemoryBudget(capacity: 1000)
+        let (client, server) = await MemoryByteStream.pair()
+        let connection = ChannelConnection(type: .main, id: 0, stream: client, serverCaps: CapabilitySet(bits: []),
+                                           memoryBudget: budget)
+        try await server.send(MiniHeader(type: 999, size: 600).encode())
+        try await server.send([UInt8](repeating: 0x41, count: 10))  // only a partial body
+        let receive = Task { try await connection.nextMessage() }
+        var spins = 0
+        while budget.currentUsage != 600 && spins < 1000 {
+            await Task.yield()
+            spins += 1
+        }
+        #expect(budget.currentUsage == 600)
+
+        await server.close()
+        await #expect(throws: TransportError.closed) { try await receive.value }
+        #expect(budget.currentUsage == 0)
+    }
+
+    /// A zero-length message is legal on several channels and must not reserve anything.
+    @Test func zeroLengthMessagesDoNotReserveBudget() async throws {
+        let budget = ChannelMemoryBudget(capacity: 10)
+        let (client, server) = await MemoryByteStream.pair()
+        let connection = ChannelConnection(type: .main, id: 0, stream: client, serverCaps: CapabilitySet(bits: []),
+                                           memoryBudget: budget)
+        try await server.send(SpiceMessage(type: 999, payload: []).encode())
+        let message = try await connection.nextMessage()
+        #expect(message.payload.isEmpty)
+        #expect(budget.currentUsage == 0)
+        await connection.messageHandled()
+        #expect(budget.currentUsage == 0)
+        await connection.close()
+    }
 }
