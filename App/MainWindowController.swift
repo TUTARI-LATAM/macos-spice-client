@@ -17,15 +17,21 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private(set) var desktopStore: RavadaDesktopStore?
     private(set) var helpTopicID = "start"
     private(set) var helpRequestID = UUID()
-    @ObservationIgnored private let portals: RavadaPortalStore
+    /// Injected by hosted tests. The shared store is resolved on first use so a hidden
+    /// Ravada UI never reads saved portal profiles while the app is launching.
+    @ObservationIgnored private let injectedPortals: RavadaPortalStore?
+    private var portals: RavadaPortalStore { injectedPortals ?? RavadaPortalStore.shared }
 
-    init(portals: RavadaPortalStore = .shared) {
-        self.portals = portals
+    init(portals: RavadaPortalStore? = nil) {
+        self.injectedPortals = portals
         super.init()
     }
 
     func showHome() { navigate(to: .home) }
-    func showPortals() { navigate(to: .portals) }
+    func showPortals() {
+        guard AppFeatureFlags.ravadaUI else { showHome(); return }
+        navigate(to: .portals)
+    }
     func showProxmox() { navigate(to: .proxmox) }
 
     func showSettings(tab: Int? = nil) {
@@ -43,6 +49,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     func showCurrentPage() { present() }
 
     func showPortal(profileID: UUID? = nil) {
+        guard AppFeatureFlags.ravadaUI else { showHome(); return }
         if page != .portal { model?.cancelReconnectRead() }
         if page == .desktops { desktopStore?.deactivate() }
         if let profileID {
@@ -78,6 +85,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     func showDesktops() {
+        guard AppFeatureFlags.ravadaUI else { showHome(); return }
         guard let profile = portals.selectedProfile else { showPortals(); return }
         #if DEBUG
         if let fixture = RavadaDesktopFixture.store(profile: profile, defaults: portals.defaults) {

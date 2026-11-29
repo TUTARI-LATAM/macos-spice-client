@@ -20,9 +20,11 @@ struct SpiceClientApp: App {
                     .keyboardShortcut("o")
                 Button("Virtual Machines…") { MainWindowController.shared.showProxmox() }
                     .keyboardShortcut("0")
-                Button("My Ravada Desktops…") { MainWindowController.shared.showDesktops() }
-                Button("Open Ravada Portal…") { MainWindowController.shared.showPortal() }
-                Menu("Saved Ravada Portals") { RavadaPortalMenuContent() }
+                if AppFeatureFlags.ravadaUI {
+                    Button("My Ravada Desktops…") { MainWindowController.shared.showDesktops() }
+                    Button("Open Ravada Portal…") { MainWindowController.shared.showPortal() }
+                    Menu("Saved Ravada Portals") { RavadaPortalMenuContent() }
+                }
             }
             CommandGroup(replacing: .help) {
                 Button("MacOS Spice Client Help") { MainWindowController.shared.showHelp() }

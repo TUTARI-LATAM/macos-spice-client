@@ -267,6 +267,14 @@ Goal: pick an `.iso` on the Mac and have it appear in the guest as a CD/DVD driv
 
 ## 7e. Ravada portal and connection-download helper (M8)
 
+- **Current UI status (hidden feature):** the Ravada portal, native My Desktops, saved
+  portals, their Settings tab, File-menu entries, Connections buttons and Help topic are
+  behind `AppFeatureFlags.ravadaUI` (`App/AppFeatureFlags.swift`, currently `false`).
+  The implementation, its hosted tests and the `Ravada` package stay compiled and tested;
+  with the flag off launch must not read saved portal profiles, create `WKWebView` portal
+  work or offer a Ravada entry point. Main-window navigation refuses the portal/desktops/
+  saved-portals pages. Flipping the flag restores all of them; keep the hosted
+  `RavadaUIHiddenTests` and the UI tests' absence assertions in sync when doing so.
 - `Ravada` package models decode the ordinary-user catalog only, preserving nested
   clone IDs and unknown policy/state. Authentication stays in a WebKit isolated
   client-world fixed-route fetch; never export cookies or use page-world globals.
@@ -292,7 +300,7 @@ Goal: pick an `.iso` on the Mac and have it appear in the guest as a CD/DVD driv
   navigation/download admission and late connection handoffs. Cmd+, and VDI Connections
   return to the main window. Focusing it preserves unsaved drafts.
 
-- Offer Ravada alongside the native Proxmox VM browser and manual `.vv` opening.
+- When the flag is on, offer Ravada alongside the native Proxmox VM browser and manual `.vv` opening.
 - Saved Ravada profiles own a name, validated HTTPS address, favorite flag, browser-store
   UUID and optional session preference overrides. Migrate the legacy address and its
   existing origin-store UUID once. Persist empty profiles after removal so legacy data
@@ -402,7 +410,9 @@ Test environments: Proxmox VE VM with QXL or virtio-gpu + `spice-vdagent`; plain
   menu, Connections and Cmd+?. Release captured VDI input when opening it; Help must
   not close a VDI. Keep the Help shortcut local even when forwarding Command keys.
 - Help content must distinguish client implementation from negotiated/server/guest
-  availability. No full-SPICE, zero-copy, bidirectional-file or universal-device claims.
+  availability, and must not advertise features hidden by `AppFeatureFlags` (Ravada
+  topics/sections carry `requiresRavadaUI` and are filtered out while its UI is off).
+  No full-SPICE, zero-copy, bidirectional-file or universal-device claims.
 - docs/CLIENT_CAPABILITIES.md records the 2026-11-11 audit. Dropped drawing commands,
   WAIT_FOR_CHANNELS/cache ordering and A/V timing have automated coverage; the user accepted
   C3 functional playback, output-route, microphone and reconnect checks. C4 shared-surface

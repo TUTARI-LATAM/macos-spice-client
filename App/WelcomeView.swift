@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 /// Shown when the app is launched without a connection file.
 struct WelcomeView: View {
     @State private var isTargeted = false
-    @Bindable private var portals = RavadaPortalStore.shared
 
     var body: some View {
         VStack(spacing: 16) {
@@ -15,7 +14,7 @@ struct WelcomeView: View {
                 .accessibilityHidden(true)
             Text("MacOS Spice Client")
                 .font(.largeTitle.weight(.semibold))
-            Text("Connect through Proxmox, open your Ravada portal, or choose a virt-viewer connection file (.vv).")
+            Text("Connect through Proxmox or choose a virt-viewer connection file (.vv).")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 380)
@@ -25,18 +24,8 @@ struct WelcomeView: View {
                 .keyboardShortcut(.defaultAction)
             Button("Proxmox Virtual Machines…") { MainWindowController.shared.showProxmox() }
                 .controlSize(.large)
-            Button("My Ravada Desktops…") { MainWindowController.shared.showDesktops() }
-                .controlSize(.large)
-                .accessibilityIdentifier("openRavadaDesktops")
-            Button("Open Ravada Portal…") { MainWindowController.shared.showPortal() }
-                .controlSize(.large)
-            if !portals.favorites.isEmpty {
-                Menu("Favorite Ravada Portals") {
-                    ForEach(portals.favorites) { profile in
-                        Button(profile.name) { MainWindowController.shared.showPortal(profileID: profile.id) }
-                    }
-                }
-                .accessibilityIdentifier("ravadaFavoritePortals")
+            if AppFeatureFlags.ravadaUI {
+                RavadaWelcomeActions()
             }
             Button("Help", systemImage: "questionmark.circle") { MainWindowController.shared.showHelp() }
                 .buttonStyle(.link)
@@ -46,7 +35,7 @@ struct WelcomeView: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(40)
-        .frame(width: 520, height: portals.favorites.isEmpty ? 500 : 550)
+        .frame(width: 520, height: 500)
         .background(isTargeted ? Color.accentColor.opacity(0.08) : .clear)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter { $0.pathExtension.lowercased() == "vv" }
@@ -63,8 +52,10 @@ struct SettingsView: View {
         TabView(selection: $settings.selectedSettingsTab) {
             Tab("General", systemImage: "gearshape", value: 0) { general }
             Tab("Proxmox", systemImage: "server.rack", value: 1) { ProxmoxSettingsView(store: .shared) }
-            Tab("Ravada", systemImage: "globe", value: 2) { RavadaSettingsView() }
-            Tab("Downloads", systemImage: "arrow.down.doc", value: 3) { DownloadSettingsView() }
+            if AppFeatureFlags.ravadaUI {
+                Tab("Ravada", systemImage: "globe", value: 2) { RavadaSettingsView() }
+            }
+            Tab("Downloads", systemImage: "arrow.down.doc", value: AppFeatureFlags.ravadaUI ? 3 : 2) { DownloadSettingsView() }
         }
         .frame(width: 600)
         // Sent here from a session's Power menu: go straight to the Proxmox tab.

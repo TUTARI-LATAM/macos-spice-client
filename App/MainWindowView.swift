@@ -12,16 +12,15 @@ struct MainWindowView: View {
                 case .home:
                     WelcomeView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .portal:
-                    RavadaPortalView(model: navigation.model, profileID: navigation.displayedProfile?.id)
-                case .desktops:
-                    if let store = navigation.desktopStore {
-                        RavadaDesktopListView(store: store, openPortal: { navigation.showPortal(profileID: navigation.displayedProfile?.id) })
+                case .portal, .desktops, .portals:
+                    if AppFeatureFlags.ravadaUI {
+                        ravadaPage
+                    } else {
+                        // The controller refuses to navigate to hidden Ravada pages; this keeps
+                        // a stale page value from showing an empty window.
+                        WelcomeView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                case .portals:
-                    RavadaSettingsView()
-                        .frame(maxWidth: 800)
-                        .frame(maxWidth: .infinity)
                 case .proxmox:
                     VMListView(store: .shared)
                 case .help:
@@ -36,25 +35,45 @@ struct MainWindowView: View {
         .navigationTitle(pageTitle)
     }
 
+    @ViewBuilder
+    private var ravadaPage: some View {
+        switch navigation.page {
+        case .portal:
+            RavadaPortalView(model: navigation.model, profileID: navigation.displayedProfile?.id)
+        case .desktops:
+            if let store = navigation.desktopStore {
+                RavadaDesktopListView(store: store, openPortal: { navigation.showPortal(profileID: navigation.displayedProfile?.id) })
+            }
+        case .portals:
+            RavadaSettingsView()
+                .frame(maxWidth: 800)
+                .frame(maxWidth: .infinity)
+        default:
+            EmptyView()
+        }
+    }
+
     private var navigationBar: some View {
         HStack {
             if navigation.page != .home {
                 Button("Connections", systemImage: "house") { navigation.showHome() }
                     .accessibilityIdentifier("showConnectionsHome")
             }
-            if navigation.page != .portal {
-                Button("Ravada Portal", systemImage: "globe") {
-                    navigation.showPortal(profileID: navigation.displayedProfile?.id)
-                }
+            if AppFeatureFlags.ravadaUI {
+                if navigation.page != .portal {
+                    Button("Ravada Portal", systemImage: "globe") {
+                        navigation.showPortal(profileID: navigation.displayedProfile?.id)
+                    }
                     .accessibilityIdentifier("returnToPortal")
-            }
-            if navigation.page == .portal {
-                Button("My Desktops", systemImage: "desktopcomputer") { navigation.showDesktops() }
-                    .accessibilityIdentifier("showRavadaDesktops")
-            }
-            if navigation.page != .portals {
-                Button("Manage Portals", systemImage: "globe.badge.gearshape") { navigation.showPortals() }
-                    .accessibilityIdentifier("showPortalProfiles")
+                }
+                if navigation.page == .portal {
+                    Button("My Desktops", systemImage: "desktopcomputer") { navigation.showDesktops() }
+                        .accessibilityIdentifier("showRavadaDesktops")
+                }
+                if navigation.page != .portals {
+                    Button("Manage Portals", systemImage: "globe.badge.gearshape") { navigation.showPortals() }
+                        .accessibilityIdentifier("showPortalProfiles")
+                }
             }
             Spacer()
             Button("Settings", systemImage: "gearshape") { navigation.showSettings() }
