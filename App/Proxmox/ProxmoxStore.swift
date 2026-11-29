@@ -85,15 +85,25 @@ final class ProxmoxStore {
     // MARK: Actions
 
     /// Starts the VM if needed, fetches a fresh SPICE connection file and opens a session.
-    func connect(to vm: ProxmoxVM, on server: ProxmoxServer) async throws {
+    ///
+    /// The VM's `/config` is read first (best effort) so the caller can warn about a disabled
+    /// guest agent, a non-SPICE display or a problematic disc image. Those warnings never block
+    /// the connection (AGENTS.md §7d).
+    func connect(to vm: ProxmoxVM, on server: ProxmoxServer) async throws -> [ProxmoxConfigWarning] {
         let client = try client(for: server)
+        let config = try? await client.vmConfig(node: vm.node, vmid: vm.vmid)
+        if config == nil {
+            log.debug("could not read the VM configuration; opening the console without config warnings")
+        }
         if !vm.isRunning {
             let wake: ProxmoxPowerAction = vm.isPaused ? .resume : .start
             try await client.perform(wake, node: vm.node, vmid: vm.vmid)
             try await waitUntilRunning(client, node: vm.node, vmid: vm.vmid)
         }
+        // Fetch the ticket last: Proxmox tickets expire in about 30 seconds.
         let profile = try await connectionProfile(client, node: vm.node, vmid: vm.vmid)
-        SessionWindowManager.shared.openSession(profile)
+        SessionWindowManager.shared.openSession(profile, guestOS: config?.guestOS)
+        return config.map(ProxmoxConfigWarning.warnings(for:)) ?? []
     }
 
     /// A fresh connection (new one-time ticket) for a VM a session was showing, used to

@@ -54,6 +54,9 @@ final class SessionController: RemoteDisplayViewDelegate {
     let usb: USBController
     /// The Proxmox VM behind this session, when the `.vv` came from Proxmox.
     let vmRef: ProxmoxVMRef?
+    /// Guest OS reported by the Proxmox API for this VM (best effort; nil for manual files).
+    /// Used only for OS-aware guidance, never for security or attachment policy.
+    let guestOS: ProxmoxGuestOS?
     var powerError: String?
     private(set) var powerBusy = false
     let smartcard: SmartcardController
@@ -87,7 +90,8 @@ final class SessionController: RemoteDisplayViewDelegate {
     @ObservationIgnored let ravadaReconnect: @MainActor (RavadaSessionOrigin) async throws -> RavadaReconnectTicket
 
     init(profile: ConnectionProfile, settings: AppSettings = .shared, reconnect: ReconnectContext? = nil,
-         origin: SessionOrigin? = nil, recovery: SessionRecoveryEnvironment = .live,
+         origin: SessionOrigin? = nil, guestOS: ProxmoxGuestOS? = nil,
+         recovery: SessionRecoveryEnvironment = .live,
          resizeDebounce: Duration = .milliseconds(300),
          resizeRequestPerformer: (@MainActor (GuestMonitorLayout, [MonitorResizeAuthorization]) async -> Bool)? = nil,
          ravadaReconnect: @escaping @MainActor (RavadaSessionOrigin) async throws -> RavadaReconnectTicket = {
@@ -100,6 +104,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         self.origin = resolvedOrigin
         self.settings = settings
         self.reconnect = reconnect
+        self.guestOS = guestOS
         reusableProfile = profile.password == nil
         self.title = profile.displayTitle
         self.vmRef = resolvedOrigin.proxmoxReference
@@ -116,7 +121,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         self.clipboardSharing = clipboardSharing
         self.clipboard = ClipboardController(session: session, sharing: clipboardSharing)
         self.audio = AudioController(session: session, settings: settings)
-        self.files = FileTransferController(session: session)
+        self.files = FileTransferController(session: session, guestOS: guestOS)
         if let renderer = try? MetalRenderer() {
             displayView = RemoteDisplayView(renderer: renderer)
         } else {
