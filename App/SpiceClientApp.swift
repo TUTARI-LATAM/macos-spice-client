@@ -37,7 +37,8 @@ struct SpiceClientApp: App {
                     // matches menu key equivalents against. Declaring U+0008 made this
                     // shortcut unreachable and sent a bare Delete to the guest instead (A01).
                     .keyboardShortcut(KeyEquivalent("\u{7F}"), modifiers: [.control, .option, .command])
-                Button("Release Cursor") { SessionWindowManager.shared.keyController?.releaseCursor() }
+                Button("Release Mouse & Keyboard") { SessionWindowManager.shared.releaseAllCaptures() }
+                    .help("Releases the captured pointer and held keys. While the pointer is captured, Right Command also does this.")
                 Divider()
                 // One-shot fallback when the guest agent or display server didn't follow
                 // the automatic window/monitor tracking.

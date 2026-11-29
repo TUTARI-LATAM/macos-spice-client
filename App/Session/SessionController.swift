@@ -546,6 +546,11 @@ final class SessionController: RemoteDisplayViewDelegate {
         }
     }
 
+    /// Whether any display of this session currently holds the Mac pointer captured.
+    var hasCapturedPointer: Bool {
+        displays?.allViews.contains(where: { $0.isPointerLocked }) ?? false
+    }
+
     func releaseCursor() {
         for view in displays?.allViews ?? [] {
             view.releasePointerLock()

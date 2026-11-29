@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CryptoKit
 import Darwin
 import SpiceKit
@@ -15,8 +16,39 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
     private let log = Logger(subsystem: "com.pawelwiecaszek.spiceclient", category: "app")
     private var openingFiles: Set<URL> = []
     private var deliveryHistory = ConnectionFileDeliveryHistory()
+    private var captureReleaseMonitor: Any?
+
+    override init() {
+        super.init()
+        installCaptureReleaseMonitor()
+    }
 
     var hasSessions: Bool { !windows.isEmpty }
+
+    /// Releases the pointer and every held key/button in every session. Used by the
+    /// Right Command panic shortcut and the Session menu.
+    func releaseAllCaptures() {
+        for entry in windows.values {
+            entry.controller.releaseCursor()
+        }
+    }
+
+    private func installCaptureReleaseMonitor() {
+        captureReleaseMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let keyCode = event.keyCode
+            let modifierFlags = event.modifierFlags
+            let released = MainActor.assumeIsolated { [weak self] in
+                guard let self else { return false }
+                let captured = self.windows.values.contains { $0.controller.hasCapturedPointer }
+                guard CaptureEscapePolicy.releasesCapture(keyCode: keyCode,
+                                                          modifierFlags: modifierFlags,
+                                                          isCaptured: captured) else { return false }
+                self.releaseAllCaptures()
+                return true
+            }
+            return released ? nil : event
+        }
+    }
 
     /// The session of the key window, for menu commands.
     var keyController: SessionController? {
