@@ -16,6 +16,8 @@ struct AttachedUSB: Equatable {
     var slot: Int
     var name: String
     var kind: Kind
+    /// Mount order, so a reconnect restores discs in the order the user inserted them.
+    var sequence: UInt64
 }
 
 /// Shared list of USB devices on the Mac (one IOKit monitor for the whole app).
@@ -41,6 +43,9 @@ final class HostUSBInventory {
 @MainActor
 @Observable
 final class USBController {
+    /// A VM can expose two CD/DVD drives; each mounted image takes one usbredir slot.
+    static let maximumMountedISOs = 2
+
     private(set) var slotCount = 0
     private(set) var attached: [Int: AttachedUSB] = [:]
     private(set) var busyDeviceIDs: Set<UInt64> = []
@@ -63,6 +68,10 @@ final class USBController {
         var image: @MainActor (URL, @escaping @Sendable () -> Void) throws -> any USBRedirDevice = {
             try EmulatedCDROM(url: $0, onEject: $1)
         }
+        /// Content check done before a slot is reserved (ISO 9660 or UDF, AGENTS.md §7b).
+        var validateImage: @MainActor (URL) throws -> DiscImageFormat = {
+            try DiscImageProbe.validate(url: $0)
+        }
         var devices: @MainActor () -> [HostUSBDevice] = { HostUSBInventory.shared.devices }
         var startInventory: @MainActor () -> Void = { HostUSBInventory.shared.start() }
         var startAccess: @MainActor (URL) -> Bool = { $0.startAccessingSecurityScopedResource() }
@@ -72,7 +81,12 @@ final class USBController {
     @ObservationIgnored private let events: AsyncStream<USBSlotEvent>
     @ObservationIgnored private let environment: Environment
     @ObservationIgnored private let profile: ConnectionProfile
+    /// Guest OS reported by the Proxmox VM config, when the session came from the API.
+    /// Used only for disc-image guidance; it never changes attachment policy.
+    @ObservationIgnored private let guestOS: ProxmoxGuestOS?
     @ObservationIgnored private var knownDeviceIDs: Set<UInt64>?
+    @ObservationIgnored private var mountSequence: UInt64 = 0
+    @ObservationIgnored private var pickerDelegate: ISOOpenPanelDelegate?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private(set) var workers: [UUID: Task<Int, any Error>] = [:]
     private var pending: [UUID: AttachedUSB.Kind] = [:]
@@ -89,8 +103,10 @@ final class USBController {
     }
     @ObservationIgnored private let log = Logger(subsystem: "com.pawelwiecaszek.spiceclient", category: "usb")
 
-    init(session: SpiceSession, profile: ConnectionProfile, environment: Environment? = nil) {
+    init(session: SpiceSession, profile: ConnectionProfile, guestOS: ProxmoxGuestOS? = nil,
+         environment: Environment? = nil) {
         self.profile = profile
+        self.guestOS = guestOS
         self.events = session.usbEvents
         self.environment = environment ?? Environment(attach: { device, input, id in
             let lease = try await session.attachUSBWithLease(device, allowInputDevice: input, attachmentID: id)
@@ -127,7 +143,7 @@ final class USBController {
         tasks.removeAll()
         // Never cancel an attachment's socket write: retire admission and roll back its
         // identity-bound lease when it completes instead.
-        lostWithConnection.append(contentsOf: attached.values)
+        lostWithConnection.append(contentsOf: attached.values.sorted { $0.sequence < $1.sequence })
         for slot in Array(attached.keys) { detach(slot: slot) }
         slotCount = 0
     }
@@ -138,7 +154,23 @@ final class USBController {
     }
 
     var freeSlots: Int { stopped ? 0 : max(0, slotCount - leases.count - pending.count) }
-    var mountedISO: AttachedUSB? { attached.values.first { if case .iso = $0.kind { true } else { false } } }
+
+    /// Inserted disc images, in the order they were mounted.
+    var mountedISOs: [AttachedUSB] {
+        attached.values.filter { if case .iso = $0.kind { true } else { false } }.sorted { $0.sequence < $1.sequence }
+    }
+
+    private var pendingISOCount: Int {
+        pending.values.filter { if case .iso = $0 { true } else { false } }.count
+    }
+
+    /// Mounted plus still-attaching images (a pending mount already holds its slot).
+    var activeISOCount: Int { mountedISOs.count + pendingISOCount }
+
+    /// "Mount ISO…" is offered while a second drive and a free usbredir slot exist.
+    var canMountISO: Bool {
+        isAllowed && !stopped && freeSlots > 0 && activeISOCount < Self.maximumMountedISOs
+    }
 
     func isRedirected(_ device: HostUSBDevice) -> Bool {
         attached.values.contains { $0.kind == .host(device.id) }
@@ -188,17 +220,69 @@ final class USBController {
 
     func chooseAndMountISO() {
         let panel = NSOpenPanel()
-        var types: [UTType] = [UTType(filenameExtension: "iso") ?? .diskImage, .diskImage]
-        if let img = UTType(filenameExtension: "img") { types.append(img) }
-        panel.allowedContentTypes = types
-        panel.message = String(localized: "Choose a disc image to insert into the virtual machine")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        panel.allowedContentTypes = Self.isoPickerContentTypes
+        let delegate = ISOOpenPanelDelegate()
+        pickerDelegate = delegate
+        panel.delegate = delegate
+        panel.message = discImagePickerMessage
+        let response = panel.runModal()
+        pickerDelegate = nil
+        guard response == .OK, let url = panel.url else { return }
         mountISO(url)
     }
 
+    /// The system maps both `.img` and `.dmg` to the UDIF disk-image type, so a content-type
+    /// filter can't tell them apart. The panel accepts that type and the delegate disables
+    /// `.dmg` rows by extension; `mountISO` validates extension and content again for every
+    /// other path (restore, programmatic callers).
+    private static var isoPickerContentTypes: [UTType] {
+        var types: [UTType] = []
+        if let iso = UTType(filenameExtension: "iso") { types.append(iso) }
+        if let img = UTType(filenameExtension: "img"), !types.contains(img) { types.append(img) }
+        return types
+    }
+
+    private var discImagePickerMessage: String {
+        switch guestOS {
+        case .windows:
+            String(localized: "Choose a Windows installation or driver image (.iso or .img). DMG files can’t be mounted as a CD-ROM.")
+        case .linux:
+            String(localized: "Choose a Linux installation or driver image (.iso or .img). DMG files can’t be mounted as a CD-ROM.")
+        default:
+            String(localized: "Choose a disc image (.iso or .img). DMG files can’t be mounted as a CD-ROM.")
+        }
+    }
+
+    /// Inserts a disc image in a free CD/DVD drive. Up to two images can be mounted at once.
     func mountISO(_ url: URL) {
-        guard !mountingISO, mountedISO == nil, let id = reserve(.iso(url)) else { return }
+        guard !stopped, isAllowed else { return }
+        guard !pending.values.contains(.iso(url)),
+              !attached.values.contains(where: { $0.kind == .iso(url) }),
+              !detaching.values.contains(.iso(url)) else {
+            return  // Already inserted, being inserted or being ejected: nothing to do.
+        }
+        guard activeISOCount < Self.maximumMountedISOs else {
+            errorMessage = String(localized: "Only \(Self.maximumMountedISOs) disc images can be mounted at once. Eject one first.")
+            return
+        }
+        guard freeSlots > 0 else {
+            errorMessage = String(localized: "No free USB slot for “\(url.lastPathComponent)”. Disconnect another device first.")
+            return
+        }
+        // Start security-scoped access before reading the header: the probe must not depend
+        // on the file picker's transient access.
         let scoped = environment.startAccess(url)
+        do {
+            _ = try environment.validateImage(url)
+        } catch {
+            if scoped { environment.stopAccess(url) }
+            errorMessage = describeDiscImageError(error, item: url.lastPathComponent)
+            return
+        }
+        guard let id = reserve(.iso(url)) else {
+            if scoped { environment.stopAccess(url) }
+            return
+        }
         let release: @MainActor () -> Void = { [environment] in
             if scoped { environment.stopAccess(url) }
         }
@@ -253,6 +337,8 @@ final class USBController {
     private func launch(id: UUID, name: String, kind: AttachedUSB.Kind, allowInputDevice: Bool = false,
                         release: @escaping @MainActor () -> Void = {},
                         factory: @escaping @MainActor () throws -> any USBRedirDevice) -> Task<Int, any Error> {
+        mountSequence &+= 1
+        let sequence = mountSequence
         let task = Task { @MainActor in
             defer {
                 pending.removeValue(forKey: id)
@@ -274,7 +360,8 @@ final class USBController {
                 }
                 leases[id] = lease
                 scopeReleases[id] = release
-                attached[lease.slot] = AttachedUSB(id: id, slot: lease.slot, name: name, kind: kind)
+                attached[lease.slot] = AttachedUSB(id: id, slot: lease.slot, name: name, kind: kind,
+                                                   sequence: sequence)
                 return lease.slot
             } catch {
                 await device?.close()
@@ -321,14 +408,22 @@ final class USBController {
 
     // MARK: Reconnect (M8)
 
-    private var restorable: [AttachedUSB] { Array(attached.values) + lostWithConnection }
+    private var restorable: [AttachedUSB] {
+        Array(attached.values).sorted { $0.sequence < $1.sequence } + lostWithConnection
+    }
 
     var restorableDeviceIDs: [UInt64] {
         Array(Set(restorable.compactMap { if case .host(let id) = $0.kind { id } else { nil } }))
     }
 
+    /// Disc images to reinsert after a reconnect, preserving mount order and removing
+    /// duplicates (a URL can only be mounted once).
     var restorableISOs: [URL] {
-        Array(Set(restorable.compactMap { if case .iso(let url) = $0.kind { url } else { nil } }))
+        var seen = Set<URL>()
+        return restorable.compactMap { item in
+            guard case .iso(let url) = item.kind, seen.insert(url).inserted else { return nil }
+            return url
+        }
     }
 
     /// Shares again what was shared before the connection dropped. Devices unplugged in
@@ -339,7 +434,9 @@ final class USBController {
             guard let device = environment.devices().first(where: { $0.id == id }), !isRedirected(device) else { continue }
             redirect(device, confirmed: true)
         }
-        if mountedISO == nil, let url = isos.first { mountISO(url) }
+        for url in isos where activeISOCount < Self.maximumMountedISOs {
+            mountISO(url)
+        }
     }
 
     func detach(slot: Int) {
@@ -383,6 +480,22 @@ final class USBController {
         }
     }
 
+    private func describeDiscImageError(_ error: any Error, item: String) -> String {
+        guard let error = error as? DiscImageError else { return describe(error, item: item) }
+        return switch error {
+        case .dmgNotSupported:
+            String(localized: "“\(item)” is a DMG disk image. DMG isn’t an ISO/UDF image and can’t be mounted as a CD-ROM; choose an .iso or .img file.")
+        case .unsupportedExtension:
+            String(localized: "“\(item)” isn’t an .iso or .img file, so it can’t be mounted as a CD-ROM.")
+        case .notADiscImage:
+            String(localized: "“\(item)” doesn’t contain an ISO 9660 or UDF file system, so it can’t be mounted as a CD-ROM.")
+        case .tooSmall:
+            String(localized: "“\(item)” is too small to be a disc image.")
+        case .unreadable:
+            String(localized: "“\(item)” couldn’t be read.")
+        }
+    }
+
     private func describe(_ error: any Error, item: String) -> String {
         switch error {
         case USBAttachError.slotBusy:
@@ -400,5 +513,15 @@ final class USBController {
         default:
             String(localized: "“\(item)” could not be connected (\(error.localizedDescription)).")
         }
+    }
+}
+
+/// Disables `.dmg` rows in the ISO picker. macOS gives `.img` and `.dmg` the same UDIF
+/// content type, so the panel has to accept the type and reject the extension it must not
+/// mount (`mountISO` still validates the extension and content).
+@MainActor
+private final class ISOOpenPanelDelegate: NSObject, NSOpenSavePanelDelegate {
+    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
+        url.pathExtension.lowercased() != "dmg"
     }
 }

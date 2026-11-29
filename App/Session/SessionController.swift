@@ -114,7 +114,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         self.resizeRequestPerformer = resizeRequestPerformer ?? { layout, authorizations in
             await session.requestGuestMonitorLayout(layout, authorizations: authorizations)
         }
-        self.usb = USBController(session: session, profile: profile)
+        self.usb = USBController(session: session, profile: profile, guestOS: guestOS)
         self.smartcard = SmartcardController(session: session, usb: usb)
         let clipboardSharing = ClipboardSharingPreference(
             settings: settings, sessionOverride: reconnect?.carryOver.clipboardSharing)
