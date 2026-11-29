@@ -546,8 +546,36 @@ final class SessionController: RemoteDisplayViewDelegate {
     // MARK: Actions
 
     func sendCtrlAltDelete() {
+        // Dropped by the inputs channel before it is up, but keep the toolbar/menu action a
+        // real no-op when the session is not connected.
+        guard phase == .connected else { return }
         for (code, down) in Keymap.ctrlAltDelete {
             session.send(down ? .keyDown(code) : .keyUp(code))
+        }
+    }
+
+    /// Availability snapshot for the toolbar quick actions. Reads only observable session
+    /// state so the menu updates when the connection or the guest agent changes.
+    var quickActionsState: SessionQuickActionsState {
+        SessionQuickActionsState(connected: phase == .connected,
+                                 agentConnected: agentConnected,
+                                 isFullScreen: window?.styleMask.contains(.fullScreen) ?? false)
+    }
+
+    /// Runs one toolbar quick action, enforcing the same preconditions the menu displays so a
+    /// stale invocation from a disconnected session is a safe no-op.
+    func perform(_ action: SessionQuickAction) {
+        guard quickActionsState.isEnabled(action) else { return }
+        switch action {
+        case .releaseMouseKeyboard:
+            // Global panic action: same contract as Session ▸ Release Mouse & Keyboard.
+            SessionWindowManager.shared.releaseAllCaptures()
+        case .resizeGuestToWindow:
+            resizeGuestToWindow()
+        case .toggleFullScreen:
+            toggleFullscreen()
+        case .sendCtrlAltDelete:
+            sendCtrlAltDelete()
         }
     }
 

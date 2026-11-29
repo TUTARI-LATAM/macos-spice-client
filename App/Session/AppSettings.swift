@@ -19,14 +19,17 @@ final class AppSettings {
             Keys.sendCommandKeyToGuest: true,
             Keys.resizeGuestWithWindow: true,
             Keys.useRetinaResolution: false,
-            // Off until the user opts in: a guest could otherwise read whatever is on the
-            // Mac clipboard when a session starts.
-            Keys.shareClipboard: false,
+            // On for new installs: a Mac user's first Cmd+V should paste into a Windows or
+            // Linux guest, which pastes with Control. The one-time launch notice explains
+            // that the Mac clipboard is shared while a session window is active and offers
+            // to turn it off; Settings and the session toolbar remain the opt-out.
+            Keys.shareClipboard: true,
             Keys.playGuestAudio: true,
             Keys.reconnectAutomatically: true,
-            // Opt-in convenience for guests that paste with Control: off by default so
-            // Command keeps behaving as Windows/Super for every other chord.
-            Keys.mapCommandEditingToControl: false,
+            // On for new installs: ⌘C/⌘V/⌘X become the guest's Ctrl+C/V/X so the Mac editing
+            // shortcuts paste in Windows/Linux guests. Every other Command chord still goes
+            // to the guest as Windows/Super, and the setting can be turned off in Settings.
+            Keys.mapCommandEditingToControl: true,
         ])
         reconnectAutomatically = defaults.bool(forKey: Keys.reconnectAutomatically)
         playGuestAudio = defaults.bool(forKey: Keys.playGuestAudio)
@@ -54,19 +57,22 @@ final class AppSettings {
 
     /// Copy & paste between the Mac and the guest (needs spice-vdagent in the guest).
     ///
-    /// This is the General default for new sessions. The Clipboard toolbar item changes a
-    /// session-scoped override (`ClipboardSharingPreference`) and never writes this value.
+    /// On for new installs. This is the General default for new sessions. The Clipboard
+    /// toolbar item changes a session-scoped override (`ClipboardSharingPreference`) and never
+    /// writes this value.
     var shareClipboard: Bool {
         didSet { persist(shareClipboard, forKey: Keys.shareClipboard) }
     }
 
-    /// Opt-in: send ⌘C, ⌘V and ⌘X to the guest as Ctrl+C, Ctrl+V and Ctrl+X.
+    /// Send ⌘C, ⌘V and ⌘X to the guest as Ctrl+C, Ctrl+V and Ctrl+X.
     ///
-    /// Off by default. Command is normally forwarded as the Windows/Super key, which is what
-    /// Windows and Linux guests expect for their own shortcuts — not for copying and pasting.
-    /// This only remaps those three plain Command chords; every other Command chord keeps the
-    /// normal Super behaviour, and app/reserved chords are unaffected (A01). It is read when a
-    /// session starts, so (like Command forwarding) it applies to new sessions.
+    /// On for new installs, so a Mac user pastes into a Windows/Linux guest with ⌘V (the guest
+    /// still pastes with Control; ⌘V only pastes in a macOS guest). Command is otherwise
+    /// forwarded as the Windows/Super key, which is what Windows and Linux guests expect for
+    /// their own shortcuts. This only remaps those three plain Command chords; every other
+    /// Command chord keeps the normal Super behaviour, and app/reserved chords are unaffected
+    /// (A01). It is read when a session starts, so (like Command forwarding) it applies to new
+    /// sessions.
     var mapCommandEditingToControl: Bool {
         didSet { persist(mapCommandEditingToControl, forKey: Keys.mapCommandEditingToControl) }
     }
@@ -89,7 +95,7 @@ final class AppSettings {
         result.resizeGuestWithWindow = preferences.resizeGuestWithWindow ?? resizeGuestWithWindow
         result.useRetinaResolution = preferences.useRetinaResolution ?? useRetinaResolution
         result.shareClipboard = preferences.shareClipboard ?? shareClipboard
-        // No per-portal override exists for this opt-in: an open session keeps its General
+        // No per-portal override exists for this setting: an open session keeps its General
         // value, never the raw UserDefaults value.
         result.mapCommandEditingToControl = mapCommandEditingToControl
         result.playGuestAudio = preferences.playGuestAudio ?? playGuestAudio

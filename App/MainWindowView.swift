@@ -5,6 +5,7 @@ struct MainWindowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            clipboardSharingNotice
             navigationBar
             Divider()
             Group {
@@ -34,6 +35,21 @@ struct MainWindowView: View {
         }
         .frame(minWidth: 640, minHeight: 480, maxHeight: .infinity)
         .navigationTitle(pageTitle)
+    }
+
+    /// First-launch notice for the default-on clipboard sharing. Inline (never modal) so the
+    /// main window, Settings and Help stay usable; dismissing it persists the acknowledgement.
+    @ViewBuilder
+    private var clipboardSharingNotice: some View {
+        let notice = ClipboardSharingNotice.shared
+        let settings = AppSettings.shared
+        if notice.isVisible(sharingEnabled: settings.shareClipboard) {
+            ClipboardSharingNoticeBanner(
+                message: "While a session window is active, the virtual machine can read your Mac clipboard, including what you copied before connecting. Turn it off here, in Settings, or from a session’s Clipboard menu.",
+                dismiss: { notice.dismiss() },
+                turnOff: { notice.turnOffSharing(settings) })
+            Divider()
+        }
     }
 
     private var navigationBar: some View {

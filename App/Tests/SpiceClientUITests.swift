@@ -11,6 +11,9 @@ final class SpiceClientUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["SPICE_RAVADA_TEST_SUITE"] =
             "com.pawelwiecaszek.spiceclient.uitests.\(UUID().uuidString)"
+        // The default-on clipboard notice is suppressed deterministically so the launch and
+        // navigation tests never depend on its layout or on the user's persisted choice.
+        app.launchEnvironment["SPICECLIENT_CLIPBOARD_WARNING"] = "never"
         return app
     }
 

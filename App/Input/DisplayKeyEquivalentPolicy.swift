@@ -38,14 +38,16 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
     /// The user's setting: forward Command chords to the guest as the Windows/Super key.
     var sendsCommandToGuest: Bool
 
-    /// Opt-in setting: send plain ⌘C/⌘V/⌘X as the guest's Ctrl+C/V/X.
+    /// User setting: send plain ⌘C/⌘V/⌘X as the guest's Ctrl+C/V/X.
     ///
     /// Windows and Linux guests paste with Control, so a Mac user whose Command key is
-    /// forwarded as Super cannot paste with ⌘V unless they enable this. It is off by default
-    /// and only covers those three plain Command chords; every other Command chord and every
-    /// app/reserved chord keeps the existing behaviour (A01). While it is on, the Command key's
-    /// Super press is withheld until a non-mapped Command chord needs it, so a mapped chord is
-    /// a clean Ctrl chord with no bare Windows-key tap before it (QA3-01).
+    /// forwarded as Super cannot paste with ⌘V unless this is on. The app's General default is
+    /// on (⌘V pastes in Windows/Linux; Cmd+V only in a macOS guest), and this value is a pure
+    /// input policy whose own default stays off, so callers must pass the user's setting
+    /// explicitly. It only covers those three plain Command chords; every other Command chord
+    /// and every app/reserved chord keeps the existing behaviour (A01). While it is on, the
+    /// Command key's Super press is withheld until a non-mapped Command chord needs it, so a
+    /// mapped chord is a clean Ctrl chord with no bare Windows-key tap before it (QA3-01).
     var mapsCommandEditingToControl = false
 
     /// Guest scancodes for the opt-in editing chords (physical macOS key codes). The guest's

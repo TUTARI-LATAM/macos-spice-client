@@ -73,12 +73,23 @@ struct ClipboardToolbarTests {
         #expect(!controller.agentConnected)
     }
 
-    // MARK: Opt-in editing mapping
+    // MARK: Factory defaults
 
-    @Test func commandEditingMappingIsOffByDefault() {
+    @Test func factoryDefaultsEnableSharingAndEditingMapping() throws {
         let settings = isolatedSettings()
-        #expect(!settings.shareClipboard, "Clipboard sharing stays opt-in")
-        #expect(!settings.mapCommandEditingToControl, "The ⌘C/⌘V/⌘X mapping must be opt-in")
+        #expect(settings.shareClipboard, "Clipboard sharing is on for new installs")
+        #expect(settings.mapCommandEditingToControl,
+                "⌘C/⌘V/⌘X map to the guest's Ctrl chords for new installs")
+        // The registered defaults describe a brand-new install; an explicit persisted choice
+        // still wins, so existing users can keep sharing (or the mapping) off.
+        let suite = "clipboard-toolbar-defaults-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "shareClipboard")
+        defaults.set(false, forKey: "mapCommandEditingToControl")
+        let optedOut = AppSettings(defaults: defaults)
+        #expect(!optedOut.shareClipboard)
+        #expect(!optedOut.mapCommandEditingToControl)
     }
 
     @Test func mappingOnlyCoversPlainCommandEditingChords() {
@@ -103,7 +114,9 @@ struct ClipboardToolbarTests {
         #expect(enabled.commandEditingScancode(keyCode: UInt16(kVK_ANSI_C), modifierFlags: .control) == nil)
     }
 
-    @Test func mappingRequiresCommandForwardingAndIsNotAppliedByDefault() {
+    @Test func mappingRequiresCommandForwardingAndThePolicyFlag() {
+        // `DisplayKeyEquivalentPolicy` is a pure input policy: its own default stays off, and
+        // `RemoteDisplayView` receives the user's (on-by-default) General setting explicitly.
         let off = DisplayKeyEquivalentPolicy(sendsCommandToGuest: true)
         #expect(off.commandEditingScancode(keyCode: UInt16(kVK_ANSI_V), modifierFlags: .command) == nil)
         let disabled = DisplayKeyEquivalentPolicy(sendsCommandToGuest: false, mapsCommandEditingToControl: true)
@@ -225,28 +238,29 @@ struct ClipboardToolbarTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defaults.removePersistentDomain(forName: suite)
         let general = AppSettings(defaults: defaults)
-        #expect(!general.shareClipboard)
+        #expect(general.shareClipboard, "Sharing is the factory default")
         let first = SessionController(profile: ConnectionProfile(host: "first.example.invalid"),
                                       settings: general)
         let second = SessionController(profile: ConnectionProfile(host: "second.example.invalid"),
                                        settings: general)
         defer { first.stop(); second.stop() }
-        #expect(!first.clipboardSharing.isEnabled)
-        #expect(!second.clipboardSharing.isEnabled)
+        #expect(first.clipboardSharing.isEnabled, "A new session follows the General default")
+        #expect(second.clipboardSharing.isEnabled)
 
-        first.clipboardSharing.isEnabled = true
-        #expect(first.clipboardSharing.isEnabled)
-        #expect(!second.clipboardSharing.isEnabled, "A session toggle must not reach other open sessions")
-        #expect(!general.shareClipboard, "The session toggle must not write the General setting")
-        #expect(!AppSettings(defaults: defaults).shareClipboard, "The session toggle must not persist")
+        first.clipboardSharing.isEnabled = false
+        #expect(!first.clipboardSharing.isEnabled)
+        #expect(second.clipboardSharing.isEnabled, "A session toggle must not reach other open sessions")
+        #expect(general.shareClipboard, "The session toggle must not write the General setting")
+        #expect(AppSettings(defaults: defaults).shareClipboard, "The session toggle must not persist")
 
         // General changes still work as the default for sessions that never overrode it.
-        general.shareClipboard = true
-        #expect(second.clipboardSharing.isEnabled)
+        general.shareClipboard = false
+        #expect(!second.clipboardSharing.isEnabled)
     }
 
     @Test func sessionClipboardChoiceSurvivesReconnectCarryOver() throws {
         let settings = isolatedSettings()
+        settings.shareClipboard = false
         let context = ReconnectContext(attempt: 1,
                                        carryOver: SessionCarryOver(clipboardSharing: true))
         let controller = SessionController(profile: ConnectionProfile(host: "reconnect.example.invalid"),
@@ -259,18 +273,20 @@ struct ClipboardToolbarTests {
     // MARK: Mapping preference scope (QA3-03)
 
     @Test func commandEditingMappingAppliesToNewSessionsFromTheirSettings() throws {
+        let factory = isolatedSettings()
+        #expect(factory.mapCommandEditingToControl)
+        let defaultSession = SessionController(profile: ConnectionProfile(host: "mapping-default.example.invalid"),
+                                               settings: factory)
+        defer { defaultSession.stop() }
+        #expect(try #require(defaultSession.displayView).mapsCommandEditingToControl)
+
+        // A user who turns the setting off gets the old Super+C/V/X forwarding in new sessions.
         let off = isolatedSettings()
+        off.mapCommandEditingToControl = false
         let disabled = SessionController(profile: ConnectionProfile(host: "mapping-off.example.invalid"),
                                          settings: off)
         defer { disabled.stop() }
         #expect(try #require(disabled.displayView).mapsCommandEditingToControl == false)
-
-        let on = isolatedSettings()
-        on.mapCommandEditingToControl = true
-        let enabled = SessionController(profile: ConnectionProfile(host: "mapping-on.example.invalid"),
-                                        settings: on)
-        defer { enabled.stop() }
-        #expect(try #require(enabled.displayView).mapsCommandEditingToControl)
     }
 
     // MARK: Helpers
