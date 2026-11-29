@@ -24,6 +24,8 @@ final class FileTransferController {
     private(set) var queued = 0
     var errorMessage: String?
 
+    /// Guest OS reported by the Proxmox API, used only for the destination note.
+    @ObservationIgnored private let guestOS: ProxmoxGuestOS?
     @ObservationIgnored private let sender: Sender
     @ObservationIgnored private let startAccess: (URL) -> Bool
     @ObservationIgnored private let isReadable: (URL) -> Bool
@@ -35,10 +37,11 @@ final class FileTransferController {
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var progressSink: AsyncStream<Progress>.Continuation?
 
-    init(session: SpiceSession, sender: Sender? = nil,
+    init(session: SpiceSession, guestOS: ProxmoxGuestOS? = nil, sender: Sender? = nil,
          startAccess: @escaping (URL) -> Bool = { $0.startAccessingSecurityScopedResource() },
          isReadable: @escaping (URL) -> Bool = { FileManager.default.isReadableFile(atPath: $0.path) },
          stopAccess: @escaping (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }) {
+        self.guestOS = guestOS
         self.sender = sender ?? { url, progress in try await session.sendFile(url, progress: progress) }
         self.startAccess = startAccess
         self.isReadable = isReadable
@@ -46,6 +49,19 @@ final class FileTransferController {
     }
 
     var isBusy: Bool { currentName != nil }
+
+    /// SPICE's file-transfer protocol (FILE_XFER_START) carries a name and contents but no
+    /// destination path: the guest agent decides where the file is written (AGENTS.md §6).
+    var destinationNote: String {
+        switch guestOS {
+        case .windows:
+            String(localized: "spice-vdagent for Windows writes the file to the guest user’s Desktop by default. The SPICE file-transfer protocol has no destination path, so the folder can’t be chosen on the Mac.")
+        case .linux:
+            String(localized: "spice-vdagent for Linux writes the file to its configured folder (by default the Desktop or Downloads, depending on the desktop environment). The SPICE file-transfer protocol has no destination path, so the folder can’t be chosen on the Mac.")
+        case .other, .unknown, .none:
+            String(localized: "The guest agent writes the file to its own configured folder (usually the Desktop or Downloads). The SPICE file-transfer protocol has no destination path, so the folder can’t be chosen on the Mac.")
+        }
+    }
 
     func chooseAndSend() {
         let panel = NSOpenPanel()

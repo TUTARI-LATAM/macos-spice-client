@@ -44,7 +44,7 @@ struct USBControllerLifecycleTests {
         try await wait { rig.requests.count == 2 }
         rig.complete(1, slot: 0)
         _ = try await replacement.value
-        #expect(controller.mountedISO != nil && rig.stopped.count == 1)
+        #expect(controller.mountedISOs.count == 1 && rig.stopped.count == 1)
         controller.detach(slot: 0)
         try await wait { rig.stopped.count == 2 }
     }
@@ -60,7 +60,7 @@ struct USBControllerLifecycleTests {
         rig.ejects[0]()
         controller.handle(.attachmentEnded(slot: 0, attachmentID: oldID, reason: .deviceGone))
         await Task.yield()
-        #expect(controller.mountedISO?.id == newID)
+        #expect(controller.mountedISOs.first?.id == newID)
         #expect(rig.detached == [oldID])
         controller.stop()
         try await wait { rig.detached.count == 2 }
@@ -74,13 +74,96 @@ struct USBControllerLifecycleTests {
         _ = try await mount(controller, rig: rig, index: 0, slot: 0)
         controller.detach(slot: 0)
         try await wait { rig.detachWaiter != nil }
+        // The same URL can't be inserted again while its eject is still in flight.
         controller.mountISO(rig.url)
-        controller.mountISO(URL(fileURLWithPath: "/private/tmp/another.iso"))
-        #expect(controller.mountingISO && rig.imageCalls == 1 && rig.stopped.isEmpty)
+        #expect(controller.workers.isEmpty && rig.imageCalls == 1 && rig.stopped.isEmpty)
         rig.detachWaiter?.resume()
         rig.detachWaiter = nil
         try await wait { !controller.mountingISO }
         #expect(rig.stopped == [rig.url])
+        // Once the slot is released, the same image can be mounted again.
+        controller.mountISO(rig.url)
+        try await wait { rig.requests.count == 2 }
+        rig.complete(1, slot: 1)
+        try await wait { controller.mountedISOs.count == 1 }
+    }
+
+    @Test func twoDiscImagesUseTheirOwnSlotsAndAThirdIsRejected() async throws {
+        let rig = Rig()
+        let controller = rig.controller()
+        controller.setSlotCount(3)
+        let first = try await mount(controller, rig: rig, index: 0, slot: 0)
+        controller.mountISO(rig.secondURL)
+        try await wait { rig.requests.count == 2 }
+        rig.complete(1, slot: 2)
+        try await wait { controller.mountedISOs.count == 2 }
+
+        #expect(Set(controller.mountedISOs.map(\.id)) == [first, rig.requests[1].id])
+        #expect(controller.mountedISOs.map(\.name) == [rig.url.lastPathComponent, rig.secondURL.lastPathComponent])
+        #expect(Set(controller.mountedISOs.map(\.slot)) == [0, 2])
+        #expect(controller.freeSlots == 1 && !controller.canMountISO)
+
+        controller.mountISO(rig.thirdURL)
+        #expect(controller.errorMessage != nil && rig.imageCalls == 2)
+        #expect(controller.mountedISOs.count == 2)
+        controller.stop()
+    }
+
+    @Test func secondDiscImageNeedsAnotherFreeSlot() async throws {
+        let rig = Rig()
+        let controller = rig.controller()
+        controller.setSlotCount(1)
+        _ = try await mount(controller, rig: rig, index: 0, slot: 0)
+        #expect(!controller.canMountISO)
+        controller.mountISO(rig.secondURL)
+        #expect(rig.imageCalls == 1 && controller.freeSlots == 0)
+        #expect(controller.errorMessage != nil)
+        controller.stop()
+    }
+
+    @Test func rejectedOrUnreadableImageDoesNotConsumeASlot() async throws {
+        let rig = Rig()
+        rig.validationError = .dmgNotSupported
+        let controller = rig.controller()
+        controller.setSlotCount(2)
+        controller.mountISO(URL(fileURLWithPath: "/private/tmp/example.dmg"))
+        #expect(rig.imageCalls == 0 && controller.freeSlots == 2 && controller.workers.isEmpty)
+        #expect(controller.errorMessage?.contains("DMG") == true)
+
+        rig.validationError = .notADiscImage
+        controller.mountISO(rig.url)
+        #expect(rig.imageCalls == 0 && controller.freeSlots == 2)
+        #expect(controller.errorMessage?.contains("ISO 9660") == true)
+    }
+
+    @Test func restoreReinsertsBothDiscsInMountOrderAndSkipsDuplicates() async throws {
+        let rig = Rig()
+        let controller = rig.controller()
+        controller.setSlotCount(3)
+        _ = try await mount(controller, rig: rig, index: 0, slot: 1)
+        controller.mountISO(rig.secondURL)
+        try await wait { rig.requests.count == 2 }
+        rig.complete(1, slot: 0)
+        try await wait { controller.mountedISOs.count == 2 }
+        let urls = controller.restorableISOs
+        #expect(urls == [rig.url, rig.secondURL])
+
+        controller.stop()
+        try await wait { rig.detached.count == 2 }
+        #expect(controller.mountedISOs.isEmpty)
+        #expect(controller.restorableISOs == [rig.url, rig.secondURL])
+
+        // A reconnect runs on a fresh controller, which gets the ordered carry-over list.
+        let restored = rig.controller()
+        restored.setSlotCount(3)
+        restored.restore(deviceIDs: [], isos: urls + [rig.url, rig.thirdURL])
+        #expect(restored.activeISOCount == 2 && rig.validated.suffix(2) == [rig.url, rig.secondURL])
+        try await wait { rig.requests.count == 4 }
+        rig.complete(2, slot: 0)
+        rig.complete(3, slot: 1)
+        try await wait { restored.mountedISOs.count == 2 }
+        #expect(restored.mountedISOs.map(\.name) == [rig.url.lastPathComponent, rig.secondURL.lastPathComponent])
+        restored.stop()
     }
 
     @Test func earlyGuestRejectionCannotPublishGhostAttachment() async throws {
@@ -185,11 +268,15 @@ struct USBControllerLifecycleTests {
             var continuation: CheckedContinuation<USBController.Attachment, any Error>
         }
         let url = URL(fileURLWithPath: "/private/tmp/controller-lifetime.iso")
+        let secondURL = URL(fileURLWithPath: "/private/tmp/controller-lifetime-2.iso")
+        let thirdURL = URL(fileURLWithPath: "/private/tmp/controller-lifetime-3.iso")
         var requests: [Request] = []
         var detached: [UUID] = []
         var imageCalls = 0, hostCalls = 0
         var started: [URL] = [], stopped: [URL] = []
         var scopeGranted = true, blockDetach = false
+        var validationError: DiscImageError?
+        var validated: [URL] = []
         var detachWaiter: CheckedContinuation<Void, Never>?
         var ejects: [@Sendable () -> Void] = []
 
@@ -198,6 +285,11 @@ struct USBControllerLifecycleTests {
                 environment: .init(attach: { [self] _, _, id in try await attach(id) },
                     hostDevice: { [self] _ in hostCalls += 1; return drive() },
                     image: { [self] _, eject in imageCalls += 1; ejects.append(eject); return drive() },
+                    validateImage: { [self] url in
+                        validated.append(url)
+                        if let validationError { throw validationError }
+                        return .iso9660
+                    },
                     devices: { [] }, startInventory: {},
                     startAccess: { [self] url in started.append(url); return scopeGranted },
                     stopAccess: { [self] url in stopped.append(url) }))

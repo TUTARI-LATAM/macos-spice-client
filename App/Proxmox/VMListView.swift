@@ -10,6 +10,8 @@ struct VMListView: View {
     @State private var errors: [UUID: String] = [:]
     /// Errors from Connect/power actions; kept until the next action (reloads don't clear them).
     @State private var actionError: String?
+    /// VM configuration warnings from the last Connect. Non-blocking: the session was opened.
+    @State private var configNotice: ConfigNotice?
     /// A refresh was requested while one was running: run once more afterwards.
     @State private var reloadAgain = false
     /// Servers whose list has been fetched at least once.
@@ -31,6 +33,9 @@ struct VMListView: View {
                 List {
                     if let actionError {
                         Label(actionError, systemImage: "exclamationmark.octagon").foregroundStyle(.red)
+                    }
+                    if let configNotice {
+                        configWarningSection(configNotice)
                     }
                     ForEach(store.servers) { server in
                         Section(server.name) {
@@ -138,18 +143,52 @@ struct VMListView: View {
         } while reloadAgain
     }
 
+    /// Dismissible, non-blocking notice: the console already opened, these are Proxmox
+    /// configuration hints (guest agent, display, disc image, OS mismatch).
+    private func configWarningSection(_ notice: ConfigNotice) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("Check “\(notice.vmName)”", systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline)
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("Proxmox configuration warnings for \(notice.vmName)")
+                    Spacer()
+                    Button("Dismiss") { configNotice = nil }
+                        .accessibilityHint("Hides these warnings for the last connection")
+                }
+                ForEach(Array(notice.warnings.enumerated()), id: \.offset) { _, warning in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(warning.title).font(.callout.weight(.semibold))
+                        Text(warning.message).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                Text("The session was opened anyway. These are recommendations, not connection errors.")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
     private func connect(_ vm: ProxmoxVM, _ server: ProxmoxServer) {
         busy.insert(vm.id)
         actionError = nil
         Task {
             defer { busy.remove(vm.id) }
             do {
-                try await store.connect(to: vm, on: server)
+                let warnings = try await store.connect(to: vm, on: server)
+                configNotice = warnings.isEmpty ? nil : ConfigNotice(vmName: vm.name, warnings: warnings)
             } catch {
                 actionError = "\(vm.name): " + ((error as? any LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
             await reload()
         }
+    }
+
+    private struct ConfigNotice: Equatable {
+        var vmName: String
+        var warnings: [ProxmoxConfigWarning]
     }
 
     private func run(_ action: ProxmoxPowerAction, _ vm: ProxmoxVM, _ server: ProxmoxServer) {

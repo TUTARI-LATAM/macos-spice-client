@@ -168,9 +168,10 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
 
     @discardableResult
     func openSession(_ profile: ConnectionProfile, settings: AppSettings = .shared,
-                     origin: SessionOrigin? = nil) -> Bool {
+                     origin: SessionOrigin? = nil, guestOS: ProxmoxGuestOS? = nil) -> Bool {
         guard confirmUnencrypted(profile) else { return false }
-        let controller = SessionController(profile: profile, settings: settings, origin: origin)
+        let controller = SessionController(profile: profile, settings: settings, origin: origin,
+                                           guestOS: guestOS)
         let hosting = NSHostingController(rootView: SessionView(controller: controller))
         hosting.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: hosting)
@@ -211,7 +212,8 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
         old.stop()
         windows.removeValue(forKey: old.id)
         let controller = SessionController(profile: profile, settings: old.sessionSettings, reconnect: context,
-                                           origin: old.origin, recovery: old.recovery, ravadaReconnect: old.ravadaReconnect)
+                                           origin: old.origin, guestOS: old.guestOS, recovery: old.recovery,
+                                           ravadaReconnect: old.ravadaReconnect)
         let hosting = NSHostingController(rootView: SessionView(controller: controller))
         hosting.sceneBridgingOptions = [.toolbars, .title]
         let frame = window.frame

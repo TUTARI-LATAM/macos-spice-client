@@ -323,22 +323,24 @@ struct USBToolbarItems: View {
         .help("Redirect USB devices from this Mac to the virtual machine")
         .disabled(!connected)
 
-        if let iso = usb.mountedISO {
+        if !usb.mountedISOs.isEmpty {
             Menu {
-                Button("Eject “\(iso.name)”") { usb.detach(slot: iso.slot) }
+                ForEach(usb.mountedISOs, id: \.id) { iso in
+                    Button("Eject “\(iso.name)”") { usb.detach(slot: iso.slot) }
+                }
             } label: {
                 Label("Disc Image", systemImage: "opticaldisc.fill")
             }
-            .help("“\(iso.name)” is inserted in the virtual CD-ROM drive")
-        } else {
-            Button {
-                usb.chooseAndMountISO()
-            } label: {
-                Label("Mount ISO…", systemImage: "opticaldisc")
-            }
-            .help("Insert a disc image (.iso) into the virtual machine as a CD/DVD drive")
-            .disabled(!connected || usb.freeSlots == 0 || usb.mountingISO)
+            .help(Text(usb.mountedISOs.map { "“\($0.name)” is inserted in a virtual CD/DVD drive" }
+                .joined(separator: "\n")))
         }
+        Button {
+            usb.chooseAndMountISO()
+        } label: {
+            Label("Mount ISO…", systemImage: "opticaldisc")
+        }
+        .help("Insert an .iso or .img disc image (ISO 9660 or UDF) as a CD/DVD drive. Up to \(USBController.maximumMountedISOs) images can be mounted at once; DMG files can’t.")
+        .disabled(!connected || !usb.canMountISO)
     }
 }
 
@@ -434,6 +436,7 @@ struct FileTransferToolbarItem: View {
             Menu {
                 Text("Copying “\(name)” (\(Int(files.fraction * 100)) %)")
                 if files.queued > 0 { Text("\(files.queued) more waiting") }
+                Text(files.destinationNote)
                 Button("Cancel") { files.cancel() }
             } label: {
                 Label {
@@ -442,14 +445,14 @@ struct FileTransferToolbarItem: View {
                     ProgressView(value: files.fraction).progressViewStyle(.circular).controlSize(.small)
                 }
             }
-            .help("Copying files into the virtual machine")
+            .help(Text("Copying files into the virtual machine. \(files.destinationNote)"))
         } else {
             Button {
                 files.chooseAndSend()
             } label: {
                 Label("Send Files…", systemImage: "doc.badge.arrow.up")
             }
-            .help("Copy files into the virtual machine (or drag them onto its screen). Needs spice-vdagent.")
+            .help(Text("Copy files into the virtual machine (or drag them onto its screen). Needs spice-vdagent. \(files.destinationNote)"))
             .disabled(!connected)
         }
     }

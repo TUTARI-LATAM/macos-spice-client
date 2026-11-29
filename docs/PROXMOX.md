@@ -16,6 +16,7 @@ La app ya tiene una integración bastante completa, no solo “abrir el `.vv`”
 | Estado detallado (incl. pausada) | `GET /nodes/{node}/qemu/{vmid}/status/current` |
 | Encender/apagar/reiniciar/pausar | `POST /nodes/{node}/qemu/{vmid}/status/{action}` |
 | Ticket SPICE nuevo | `POST /nodes/{node}/qemu/{vmid}/spiceproxy` con `proxy=<host>` |
+| Configuración de la VM | `GET /nodes/{node}/qemu/{vmid}/config` (`ostype`, `agent`, `vga`, volúmenes CD/DVD) |
 | Parseo del `.vv` generado | `VVFileParser` (mismas validaciones que un archivo descargado) |
 | Auth | API token `PVEAPIToken=user@realm!name=secret` |
 | Token | Keychain (`com.pawelwiecaszek.spiceclient.proxmox-token`) |
@@ -81,6 +82,44 @@ El parámetro `proxy` de la API es elegido por el cliente: todos los nodos del c
 distinto si hay NAT/reverse proxy. Ver
 [API `spiceproxy`](https://pve.proxmox.com/pve-docs/api-viewer/#/nodes/%7Bnode%7D/qemu/%7Bvmid%7D/spiceproxy)
 y el ejemplo oficial [`spice-example-sh`](https://git.proxmox.com/?p=pve-manager.git;a=blob_plain;f=spice-example-sh;hb=HEAD).
+
+---
+
+## 3.1 Avisos de configuración de la VM (2026-11-28)
+
+Al conectar desde **Virtual Machines**, la app lee antes el endpoint
+`GET /nodes/{node}/qemu/{vmid}/config` (mejor esfuerzo: si falla, la consola se abre sin
+avisos) y lo modela con `ProxmoxVMConfig`:
+
+- `ostype` se normaliza a `ProxmoxGuestOS` (Linux, Windows, otro, desconocido).
+- `agent` indica si el QEMU Guest Agent está activado (`1` o `1,...`).
+- **Proxmox no tiene una clave `display`**: el tipo de pantalla está en `vga`, y el valor
+  `qxl` (`qxl2`…`qxl4` para varios monitores) es la opción "SPICE" de la UI web. La app
+  expone `ProxmoxDisplay` a partir de `vga` y trata `virtio` como VirtIO-GPU.
+- Los volúmenes `ide*/sata*/scsi*/virtio*/cdrom` con `media=cdrom` se decodifican como
+  `ProxmoxConfigDiscImage`; los discos cloud-init y los discos normales se excluyen.
+
+`ProxmoxConfigWarning` genera avisos **no bloqueantes** que se muestran en una tarjeta
+descartable de la ventana Virtual Machines:
+
+| Aviso | Motivo |
+|---|---|
+| Guest agent desactivado | Clipboard, envío de archivos y resize automático necesitan `spice-vdagent`; además hay que activar el agente en la VM. |
+| Display distinto de SPICE | La opción SPICE de Proxmox usa QXL; el aviso recomienda cambiarla, pero la conexión se intenta igualmente. |
+| Imagen DMG | Un DMG nunca es una imagen ISO/UDF válida como CD-ROM, ni aquí ni en Proxmox. |
+| Formato de imagen no soportado | Solo `.iso`/`.img` (ISO 9660 o UDF) sirven como CD-ROM. |
+| ISO que no coincide con el SO | Heurística por nombre (p. ej. ISO de Debian en una VM `win11`); solo avisa, nunca bloquea. |
+
+Ningún aviso impide la conexión ni relaja TLS, `host-subject`, filtros USB o políticas del
+`.vv`. El `ostype` solo se usa como guía: el mensaje del selector de ISO y la nota de
+destino de envío de archivos se adaptan al SO, pero no cambian ninguna decisión de
+seguridad. Si el token no puede leer `/config`, se continúa sin avisos.
+
+La nota de destino de archivos es necesaria porque el protocolo FILE_XFER de SPICE no
+transporta una ruta de destino: `spice-vdagent` guarda el archivo en su carpeta
+configurada (en Windows el Escritorio del usuario; en Linux el Escritorio o Descargas
+según el entorno y `--file-xfer-save-dir`). La app lo explica en la ayuda y en el tooltip
+de la barra de envío; no inventa mensajes de protocolo.
 
 ---
 
@@ -209,6 +248,7 @@ El script de DMG no decide esto; solo empaqueta. Ver [`docs/DMG.md`](DMG.md).
 - [x] Ticket nuevo al reconectar.
 - [x] Reintento acotado para `qmp command … timeout`.
 - [x] Fix del doble escape de `ca`.
+- [x] Lectura de `/config` + avisos de guest agent, display y discos (sin bloquear).
 - [ ] Host de proxy SPICE configurable.
 - [ ] Refresco de nodo tras migración.
 - [ ] Folder sharing WebDAV.
@@ -227,5 +267,7 @@ El script de DMG no decide esto; solo empaqueta. Ver [`docs/DMG.md`](DMG.md).
 5. Reconexión: cortar red/vpn, restaurar y comprobar que pide ticket nuevo y vuelve.
 6. VM migrada a otro nodo → el estado/power sigue funcionando (tras implementar 4.2).
 7. Certificado autofirmado → pin tras comparar huella; certificado cambiado → rechazo.
+8. VM con agente desactivado o display `std` → aviso visible y descartable; la consola
+   se abre. VM con `ide2` apuntando a un `.dmg` → aviso de DMG inválido.
 8. “Foldersharing” activo + `spice-webdavd` → carpeta visible en el huésped (tras implementar
    WebDAV).
