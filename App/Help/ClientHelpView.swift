@@ -12,7 +12,7 @@ struct ClientHelpView: View {
         _selection = State(initialValue: initialTopicID)
     }
 
-    private var filtered: [ClientHelpTopic] { ClientHelpContent.topics.filter { $0.matches(query) } }
+    private var filtered: [ClientHelpTopic] { ClientHelpContent.visibleTopics.filter { $0.matches(query) } }
     private var selected: ClientHelpTopic? { filtered.first { $0.id == selection } ?? filtered.first }
 
     var body: some View {
@@ -36,7 +36,7 @@ struct ClientHelpView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         Text(topic.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                         Text(topic.summary).foregroundStyle(.secondary)
-                        ForEach(topic.sections) { section in
+                        ForEach(topic.visibleSections) { section in
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(section.title).font(.headline).accessibilityAddTraits(.isHeader)
                                 Text(section.text).fixedSize(horizontal: false, vertical: true)

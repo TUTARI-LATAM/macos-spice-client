@@ -15,7 +15,10 @@ struct MainWindowNavigationTests {
         navigation.showHome()
         let window = try #require(navigation.window)
         let host = try #require(window.contentViewController)
+        // Ravada pages stay hidden while AppFeatureFlags.ravadaUI is off; the request keeps
+        // the same window instead of building a portal page.
         navigation.showPortals()
+        #expect(navigation.page == .home)
         #expect(navigation.window === window)
         navigation.showCurrentPage()
         #expect(window.contentViewController === host)
