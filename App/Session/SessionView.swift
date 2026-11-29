@@ -8,28 +8,31 @@ struct SessionView: View {
     @Bindable var controller: SessionController
 
     var body: some View {
-        ZStack {
-            Color.black
-            if let view = controller.displayView {
-                DisplayViewRepresentable(view: view)
-            }
-            switch controller.phase {
-            case .connecting:
-                if let reconnect = controller.reconnect {
-                    reconnectingOverlay(SessionController.ReconnectProgress(
-                        attempt: reconnect.attempt, maxAttempts: controller.maxReconnectAttempts), connecting: true)
-                } else {
-                    ProgressView("Connecting…")
-                        .controlSize(.large)
-                        .padding(24)
-                        .glassEffect(in: .rect(cornerRadius: 16))
+        VStack(spacing: 0) {
+            clipboardSharingNotice
+            ZStack {
+                Color.black
+                if let view = controller.displayView {
+                    DisplayViewRepresentable(view: view)
                 }
-            case .connected:
-                EmptyView()
-            case .reconnecting(let progress):
-                reconnectingOverlay(progress, connecting: progress.retryAt == nil && !progress.waitingForNetwork)
-            case .ended(let message):
-                endedOverlay(message)
+                switch controller.phase {
+                case .connecting:
+                    if let reconnect = controller.reconnect {
+                        reconnectingOverlay(SessionController.ReconnectProgress(
+                            attempt: reconnect.attempt, maxAttempts: controller.maxReconnectAttempts), connecting: true)
+                    } else {
+                        ProgressView("Connecting…")
+                            .controlSize(.large)
+                            .padding(24)
+                            .glassEffect(in: .rect(cornerRadius: 16))
+                    }
+                case .connected:
+                    EmptyView()
+                case .reconnecting(let progress):
+                    reconnectingOverlay(progress, connecting: progress.retryAt == nil && !progress.waitingForNetwork)
+                case .ended(let message):
+                    endedOverlay(message)
+                }
             }
         }
         .frame(minWidth: 320, minHeight: 240)
@@ -110,29 +113,25 @@ struct SessionView: View {
                     SmartcardToolbarItem(smartcard: controller.smartcard, connected: controller.phase == .connected)
                 }
 
-                Button {
-                    controller.sendCtrlAltDelete()
-                } label: {
-                    Label("Send Ctrl+Alt+Del", systemImage: "command.square")
-                }
-                .help("Send Ctrl+Alt+Del to the guest")
-                .disabled(controller.phase != .connected)
-
-                Button {
-                    controller.releaseCursor()
-                } label: {
-                    Label("Release Cursor", systemImage: "cursorarrow.motionlines")
-                }
-                .help("Release the captured pointer and keys")
-                .disabled(controller.phase != .connected || controller.clientMouseMode)
-
-                Button {
-                    controller.toggleFullscreen()
-                } label: {
-                    Label("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-                .help("Toggle full screen")
+                SessionQuickActionsMenu(controller: controller)
             }
+        }
+    }
+
+    /// The default-on clipboard notice, shown once until acknowledged. It is an inline banner
+    /// above the display, not a modal: it cannot block the UI or the connection.
+    @ViewBuilder
+    private var clipboardSharingNotice: some View {
+        let notice = ClipboardSharingNotice.shared
+        if notice.isVisible(sharingEnabled: controller.clipboardSharing.isEnabled) {
+            ClipboardSharingNoticeBanner(
+                message: "While this window is active, the virtual machine can read your Mac clipboard, and you can paste guest content here. It needs spice-vdagent in the guest. Turn it off here, in Settings, or from the Clipboard menu in this toolbar.",
+                dismiss: { notice.dismiss() },
+                turnOff: {
+                    notice.turnOffSharing(controller.sessionSettings)
+                    controller.clipboardSharing.isEnabled = false
+                })
+            Divider()
         }
     }
 

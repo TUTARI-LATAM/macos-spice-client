@@ -28,7 +28,11 @@ struct SpiceClientApp: App {
                 Button("MacOS Spice Client Help") { MainWindowController.shared.showHelp() }
                     .keyboardShortcut("?", modifiers: [.command, .shift])
                 Button("Keyboard & Mouse Help") { MainWindowController.shared.showHelp(topicID: "keyboard") }
+                Button("Clipboard & Files Help") { MainWindowController.shared.showHelp(topicID: "sharing") }
                 Button("Troubleshooting") { MainWindowController.shared.showHelp(topicID: "troubleshooting") }
+                Divider()
+                Button("Show Clipboard Sharing Notice") { ClipboardSharingNotice.shared.reset() }
+                    .help("Show the default-on clipboard sharing notice again.")
             }
             CommandMenu("Session") {
                 Button("Send Ctrl+Alt+Del") { SessionWindowManager.shared.keyController?.sendCtrlAltDelete() }
@@ -46,6 +50,20 @@ struct SpiceClientApp: App {
                 Divider()
                 Button("Toggle Full Screen") { SessionWindowManager.shared.keyController?.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])
+                Divider()
+                // Clipboard sharing is session-scoped and lives here as well as in the
+                // session toolbar, so it is reachable without the pointer.
+                Menu("Clipboard Sharing in This Session") {
+                    Button("Turn On") { SessionWindowManager.shared.setClipboardSharingInKeySession(true) }
+                    Button("Turn Off") { SessionWindowManager.shared.setClipboardSharingInKeySession(false) }
+                }
+            }
+            // The View menu is otherwise empty: offer the session's view commands there too.
+            CommandGroup(after: .toolbar) {
+                Button("Resize Guest to Window") { SessionWindowManager.shared.keyController?.resizeGuestToWindow() }
+                    .help("Ask the guest to match this window’s size once (needs spice-vdagent).")
+                Button("Toggle Full Screen") { SessionWindowManager.shared.keyController?.toggleFullscreen() }
+                    .help("Switch this window between full screen and windowed.")
             }
         }
     }

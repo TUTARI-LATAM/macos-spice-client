@@ -108,6 +108,34 @@ struct DisplayKeyEquivalentTests {
                 "U+0008 can never arrive from the Delete key")
     }
 
+    /// Session/View/Help expose the toolbar quick actions and the clipboard toggle, so every
+    /// action is reachable from the menu bar with the pointer inside the guest.
+    @Test func menusExposeSessionQuickActionsAndClipboardCommands() throws {
+        let menu = try #require(NSApp.mainMenu)
+        let session = try #require(menu.item(withTitle: "Session")?.submenu)
+        let sessionTitles = session.items.map(\.title)
+        for title in ["Send Ctrl+Alt+Del", "Release Mouse & Keyboard",
+                      "Resize Guest to Window", "Toggle Full Screen"] {
+            #expect(sessionTitles.contains(title), "Session menu is missing \(title)")
+        }
+        let clipboard = try #require(session.items.first { $0.title == "Clipboard Sharing in This Session" }?.submenu)
+        #expect(clipboard.items.map(\.title) == ["Turn On", "Turn Off"])
+
+        // The otherwise-empty View menu offers the two view-related session commands. They
+        // deliberately carry no key equivalent: Session keeps the documented shortcuts.
+        let view = try #require(menu.item(withTitle: "View")?.submenu)
+        for title in ["Resize Guest to Window", "Toggle Full Screen"] {
+            let item = try #require(view.items.first { $0.title == title }, "View menu is missing \(title)")
+            #expect(item.keyEquivalent.isEmpty, "\(title) must not duplicate a Session shortcut")
+            #expect(item.isEnabled)
+        }
+
+        let help = try #require(menu.item(withTitle: "Help")?.submenu)
+        let helpTitles = help.items.map(\.title)
+        #expect(helpTitles.contains("Show Clipboard Sharing Notice"))
+        #expect(helpTitles.contains("Clipboard & Files Help"))
+    }
+
     private static func allItems(in menu: NSMenu) -> [NSMenuItem] {
         menu.items.flatMap { item in
             if let submenu = item.submenu { return allItems(in: submenu) }

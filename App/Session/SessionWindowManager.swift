@@ -56,6 +56,12 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
         return controller(for: key)
     }
 
+    /// Session menu command: turns clipboard sharing on or off for the key session only.
+    /// This writes the nonpersistent session override, never the General preference.
+    func setClipboardSharingInKeySession(_ enabled: Bool) {
+        keyController?.clipboardSharing.isEnabled = enabled
+    }
+
     /// Resolves the session owning a window. Additional display heads (they belong to a
     /// session's `SessionDisplays`, not to their own controller) resolve to their session
     /// so menu commands such as Resize Guest to Window work from a secondary head (QA3-05).
