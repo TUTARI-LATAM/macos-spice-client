@@ -61,7 +61,13 @@ public final class ProxmoxClient: Sendable {
     private let session: URLSession
     private let trust: TrustDelegate
 
-    public init(server: ProxmoxServer, secret: String) throws(ProxmoxError) {
+    public convenience init(server: ProxmoxServer, secret: String) throws(ProxmoxError) {
+        try self.init(server: server, secret: secret, sessionConfiguration: nil)
+    }
+
+    /// - Parameter sessionConfiguration: injectable for URL-protocol stubs in tests.
+    init(server: ProxmoxServer, secret: String,
+         sessionConfiguration: URLSessionConfiguration?) throws(ProxmoxError) {
         guard HTTPConnect.isSafeTarget(server.host), (1...65535).contains(server.port) else {
             throw .invalidConfiguration("host")
         }
@@ -74,10 +80,15 @@ public final class ProxmoxClient: Sendable {
             SecCertificateCreateWithData(nil, Data($0) as CFData)
         } ?? []
         trust = TrustDelegate(host: server.host, anchors: anchors, pinnedSHA256: server.pinnedCertificateSHA256)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
-        configuration.httpCookieStorage = nil
-        configuration.urlCache = nil
+        let configuration: URLSessionConfiguration
+        if let sessionConfiguration {
+            configuration = sessionConfiguration
+        } else {
+            configuration = .ephemeral
+            configuration.timeoutIntervalForRequest = 15
+            configuration.httpCookieStorage = nil
+            configuration.urlCache = nil
+        }
         session = URLSession(configuration: configuration, delegate: trust, delegateQueue: nil)
     }
 
@@ -115,6 +126,15 @@ public final class ProxmoxClient: Sendable {
             }
         }
         return result
+    }
+
+    /// The VM's typed configuration (`ostype`, guest agent, display and CD/DVD volumes).
+    /// Requires VM.Audit, like ``status(node:vmid:)``.
+    public func vmConfig(node: String, vmid: Int) async throws(ProxmoxError) -> ProxmoxVMConfig {
+        let node = try segment(node)
+        let data = try await request("GET", "nodes/\(node)/qemu/\(vmid)/config")
+        guard let object = data as? [String: Any] else { throw .invalidResponse }
+        return ProxmoxVMConfig(json: object)
     }
 
     /// `running`, `paused`, `stopped`, … (QMP status when available: `status` alone never
