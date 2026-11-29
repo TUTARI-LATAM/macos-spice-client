@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `ffbec31` (`main`, TUTARI-LATAM).  
+**Commit:** `c33f7f1` (`main`, TUTARI-LATAM; incluye resize/clipboard + fixes QA-03).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -63,11 +63,11 @@ swift test --disable-sandbox --scratch-path .build \
   -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 ```
 
-Resultado: **529 tests pasan**, 0 fallos.
+Resultado: **533 tests pasan**, 0 fallos.
 
 ### Tests hosted de la app
 
-El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **221 tests hosted, 29 suites,
+El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **252 tests hosted, 31 suites,
 0 fallos**.
 
 ### UI tests
@@ -83,14 +83,58 @@ Los 8 UI tests pasan después de dos correcciones:
 Resultado final:
 
 ```text
-✔ 221 hosted tests, 29 suites
+✔ 252 hosted tests, 31 suites
 ✔ 8 UI tests, 0 failures
 ** TEST SUCCEEDED **
 ```
 
 ---
 
-## 4. Ejecución manual
+## 4. Mejoras de resize y clipboard (QA-03)
+
+### Resize automático
+
+Se corrigió la causa real: el debounce de `SessionController` se cancelaba en cada evento de
+topología/authorization/surface y no se re-armaba, perdiendo la petición durante el arranque y
+los cambios de tamaño. Ahora:
+
+- se re-arma ante eventos de topología, canal, superficie y conexión;
+- `RemoteDisplayView` observa resize, fin de live-resize, cambio de pantalla y cambios de
+  disposición de monitores;
+- `SessionDisplays` evita reenviar el mismo layout si la topología no cambió;
+- el menú **Session → Resize Guest to Window** permite forzarlo, apuntando al head de la ventana
+  activa;
+- cambiar la preferencia de resize en una sesión abierta se aplica de inmediato.
+
+### Clipboard
+
+- Nuevo ítem **Clipboard** en la toolbar de la sesión: muestra si `spice-vdagent` soporta
+  compartir, y activa/desactiva el clipboard **solo para esa sesión** (no persiste el ajuste
+  General ni afecta otras sesiones). Sigue desactivado por defecto.
+- Al activarlo, ofrece inmediatamente el contenido actual del portapapeles del Mac (sin esperar
+  al siguiente poll).
+- Texto en ambos sentidos; imágenes PNG siguen soportadas.
+- Se corrigió el bug QA3-01 del mapeo opcional `⌘C/⌘V/⌘X → Ctrl+C/V/X`: ya no se envía un
+  Super (tecla Windows) suelto antes del chord; el Super se pulsa de forma perezosa solo para
+  chords no mapeados. El mapeo sigue **off por defecto**.
+- Nota importante: en Windows/Linux el pegado es **Ctrl+V**, no Cmd+V. Cmd+V solo aplica si el
+  guest es macOS. El texto copiado en el Mac ya se comparte con el guest cuando el clipboard
+  está activado.
+
+Resultado de tests tras los fixes:
+
+```text
+✔ 533 paquete
+✔ 252 hosted tests, 31 suites
+✔ 8 UI tests
+** TEST SUCCEEDED **
+```
+
+QA-03 está en [docs/review/qa-03.md](review/qa-03.md).
+
+---
+
+## 5. Ejecución manual
 
 - La app Debug y Release arrancan sin crash.
 - Ventana principal: 1000×752, identificador `connectionsWindow`.
@@ -102,27 +146,27 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ---
 
-## 5. DMG
+## 6. DMG
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.2.0 --skip-tests --output build/dmg-final
+  scripts/make-dmg.sh --version 0.3.0 --skip-tests --output build/dmg-0.3.0
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.2.0.dmg
-SHA-256: effb82ef45ccdc8ed54596e2abb9c536feb1222d79bada75d316154e3e3ad212
+MacOS-Spice-Client-0.3.0.dmg
+SHA-256: 92122e05dae1414c670c6e555946f5a1cdebfdbedd7446bc4bfa8fbb619a43f4
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-final
-shasum -a 256 -c MacOS-Spice-Client-0.2.0.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.2.0.dmg            # OK
+cd build/dmg-0.3.0
+shasum -a 256 -c MacOS-Spice-Client-0.3.0.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.3.0.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -130,7 +174,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 6. Pendiente
+## 7. Pendiente
 
 - Probar contra un Proxmox real: abrir el `.vv` generado por la UI/API y confirmar el fix de CA,
   TLS, audio, USB/ISO y multi-monitor.
@@ -140,7 +184,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 7. Comandos útiles
+## 8. Comandos útiles
 
 ```bash
 # Build Debug
@@ -157,5 +201,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.2.0
+  scripts/make-dmg.sh --version 0.3.0
 ```
