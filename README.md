@@ -23,34 +23,45 @@ Metal, and the app runs fully sandboxed.
 - **Virtual Machines** window (⌘0): browse the VMs of your Proxmox servers and connect,
   start, shut down, reboot, pause or stop them, without downloading a file.
 - **Power menu** in every Proxmox session window.
-- **Ravada portal**: sign in and choose a machine in an embedded browser; SPICE
-  connection files open directly in the native viewer. Proxmox remains available separately.
 - **Download helper**: optionally watch a chosen browser download folder and open new
   `.vv` files automatically while the app runs.
 - **Automatic reconnect** after network drops or sleep, in the same window — shared
   devices, the mounted disc image and the microphone come back on their own.
 
 **Display**
-- Metal rendering with Retina support; the guest resolution follows the window size.
+- Metal rendering with Retina support; the guest resolution follows the window size
+  automatically when the window is resized or moved to another monitor. A manual
+  **Session → Resize Guest to Window** fallback is available.
 - Hardware video decoding (H.264 and H.265 via VideoToolbox) when the server streams video.
 - All SPICE image formats: QUIC, LZ, GLZ, LZ4, JPEG and MJPEG.
 - Multiple monitors (up to four), each in its own window, with full-screen support.
+- Optional Retina resolution (one guest pixel per screen pixel).
 
 **Input**
 - Full keyboard support with the ⌘ key sent as the Windows key (⌘Q, ⌘Tab and friends stay
   with macOS), Caps Lock sync and Ctrl+Alt+Del.
 - Seamless pointer with the guest agent, or a captured pointer for guests without one.
+- **Right Command** releases a captured pointer and every held key in all sessions; the
+  Session menu and the session quick-actions toolbar also expose it.
 - Hotkeys from the connection file (full screen, release cursor, secure attention).
 
 **Sharing with the virtual machine**
-- **Clipboard**: copy and paste text and images in both directions (opt-in in Settings).
-- **Files**: drag files onto the VM's screen to copy them into it. SPICE has no guest-to-host
-  file transfer; for files in the other direction, use USB redirection or an ISO. Folder sharing
-  (WebDAV) is not implemented yet — see the [comparison](docs/COMPARACION-SPICE.md) (section 6).
+- **Clipboard**: text and images in both directions. Sharing is **on by default** for new
+  installs, with a first-launch notice and an immediate opt-out in Settings, the session
+  toolbar, or the notice itself. Plain ⌘C/⌘V/⌘X are sent as the guest's Ctrl chords by
+  default, so ⌘V pastes in Windows/Linux guests (Cmd+V only in a macOS guest); the mapping
+  can be disabled in Settings.
+- **Files**: drag files onto the VM's screen to copy them into it. The SPICE file-transfer
+  protocol has no destination path: the guest agent saves into its own configured folder
+  (Windows: the user's Desktop; Linux: configured Desktop/Downloads). SPICE has no
+  guest-to-host file transfer; use USB redirection or a disc image for that direction.
+  Folder sharing (WebDAV) is not implemented yet — see the
+  [comparison](docs/COMPARACION-SPICE.md) (section 6).
 - **Sound**: guest audio plays on the Mac with low latency; the microphone can be switched
   on per session (it is always off until you allow it).
 - **USB devices**: redirect devices plugged into the Mac to the VM.
-- **Disc images**: insert an `.iso` into the VM as a USB CD/DVD drive.
+- **Disc images**: insert up to two `.iso`/`.img` images as USB CD/DVD drives. The app
+  validates ISO 9660/UDF content and refuses `.dmg` files, which are not CD-ROM images.
 - **Smartcards and security keys**: share a smartcard or a YubiKey's PIV function with the
   VM — it appears there as a standard USB smartcard reader.
 
@@ -59,7 +70,8 @@ Metal, and the app runs fully sandboxed.
   secure channels are never downgraded, and unencrypted connections need your confirmation.
 - One-time tickets stay in memory only and are wiped after use.
 - Proxmox API tokens are stored in the Keychain.
-- App Sandbox and Hardened Runtime; clipboard, USB, smartcard and microphone sharing only on request.
+- App Sandbox and Hardened Runtime; clipboard sharing is on by default with a prominent
+  notice and one-click off switch; USB, smartcard and microphone sharing stay opt-in.
 
 ## Installation
 
@@ -118,8 +130,8 @@ The protocol library builds and tests on its own: `cd Packages/SpiceKit && swift
 warnings and code-signature problems, and writes a compressed DMG plus its SHA-256:
 
 ```bash
-scripts/make-dmg.sh --version 0.2.0
-# build/MacOS-Spice-Client-0.2.0.dmg (+ .sha256)
+scripts/make-dmg.sh --version 0.4.0
+# build/MacOS-Spice-Client-0.4.0.dmg (+ .sha256)
 ```
 
 Use `--archs arm64` for a quicker local build, or `--app path/to/App.app` to package an app that
@@ -148,76 +160,17 @@ API Tokens). The token needs **VM.Audit**, **VM.PowerMgmt** and **VM.Console** �
 example the *PVEVMUser* role on `/vms`. If privilege separation is on, give the role to
 the token itself, not only to its user.
 
-## Using it with Ravada
+When connecting from the VM list, the app also reads the VM configuration through the same
+API token and shows dismissible warnings if the guest agent is disabled, the display is not
+SPICE, or a configured disc image is a DMG or looks wrong for the guest OS. These warnings
+never block the console; they only help spot a misconfigured VM. File-transfer destination
+notes use the reported guest OS.
 
-**My Ravada Desktops…** opens the native catalog. On first use, sign in through the
-portal, then choose **My Desktops**. Search desktops, mark machine favorites and
-Connect to an authorized clone or standalone machine. Favorites are scoped to the saved
-portal profile/address and contain machine IDs only, never tickets or connection files.
+## Ravada
 
-Connect rechecks catalog access and permitted machine metadata. For a stopped desktop
-it submits one Start, follows its matching successful request, waits for readiness,
-and fetches fresh SPICE details. Repeated clicks while connecting are ignored. Start
-is a non-idempotent GET in Ravada 2.4.6 and is not retried by the client after an
-ambiguous outcome. Cancel stops the client; a submitted server Start may continue.
-Leaving, closing, minimizing or hiding the page/app cancels pending work. Unhiding
-refreshes the catalog and never replays Start. Catalog refresh is manual otherwise.
-
-Templates needing cloning, locked/unknown states, hibernated machines and accounts
-without permitted display discovery use **Open in Portal**. Advertised TLS is preferred;
-incomplete TLS metadata never falls back to plain SPICE. If only plain SPICE is
-advertised, the existing unencrypted-connection confirmation still applies.
-
-1. Save a named HTTPS portal under **Connections › Manage Portals**. An existing portal address
-   and browser login are imported automatically.
-2. Choose **Open Ravada Portal…** from Connections or the File menu.
-3. Sign in and select a machine using the portal. Its SPICE connection opens in a
-   native session window; the portal remains available for more connections.
-
-Connections, portal browsing, saved profiles, Proxmox VM browsing and Settings share
-one main window. Use **Connections** in a VDI toolbar to return to it; **⌘,** opens
-Settings there. Each VDI keeps its own window, which stays open when the main window closes.
-
-Ravada sessions start in a window even if the portal’s connection file requests
-fullscreen. Use the session’s fullscreen command to enter fullscreen when wanted.
-
-The portal distinguishes network, certificate, sign-in, permission, and connection-file
-errors. Recovery returns to the configured portal so you can choose a machine again;
-it does not automatically resubmit the previous action. **Stop** cancels the current
-page load or connection download, including a file still being processed.
-
-The portal allows its initial automatic connection after a desktop starts. Once a
-connection has been handed off, additional background offers from that page are
-ignored. Clicking **View** explicitly still opens a connection. This prevents a
-delayed Ravada automatic download from unexpectedly replacing a working viewer.
-
-Use the portal toolbar’s **Diagnostics › Copy Portal Diagnostics** to copy a support
-summary. It contains bounded in-memory counters and fixed error categories, without
-portal addresses, usernames, passwords, cookies, tickets, or guest contents.
-
-Save multiple profiles and mark frequent ones as favorites for quick access from the
-welcome window. Switch profiles from **Saved Portals** in the portal toolbar or the
-File menu. Each profile has its own browser login, including profiles using the same
-server address. Removing a profile or clearing its login affects only that profile;
-running VDI sessions remain open.
-
-Each profile can inherit General preferences or override guest resizing, Retina
-resolution, the Command key, clipboard sharing, and audio playback. Overrides apply
-to new VDI sessions and are retained on reconnect; they do not change General settings.
-
-**Clear Portal Login** removes that profile’s saved browser data. Certificates must be trusted by macOS; downloading a
-connection file never changes portal certificate trust. Standalone Ravada power controls and
-automatic ticket renewal are not provided; reopen the portal for a fresh connection.
-
-**Diagnostics › Check Desktop Access** performs one authenticated user-catalog read
-using the current portal browser login. It shows an access result and entry count;
-continue using the portal to launch a desktop. The check follows no redirects, exports
-no cookies and stops on navigation, Stop or leaving the portal. Ravada 2.4.6 may enqueue
-its normal desktop-preview refresh while serving this catalog; the client does not
-fetch those images or issue start/stop/clone actions. Fresh-ticket reconnect remains a later feature.
-
-The portal workflow was informed by [spice-mac](https://github.com/BeriBeli/spice-mac).
-This app continues to use its own Swift SPICE implementation and Metal renderer.
+The Ravada portal UI is **hidden in this build** behind `AppFeatureFlags.ravadaUI` while the
+integration is unfinished. The underlying implementation remains in the repository for later;
+the visible app offers Proxmox, `.vv` files, Help and Settings only.
 
 ## Automatically opening browser downloads
 
@@ -248,8 +201,9 @@ the folder again after restarting. No login item or background service is instal
 ## Built-in Help and capability coverage
 
 Choose **Help › MacOS Spice Client Help** (⌘?) or **Help** on Connections for the offline,
-searchable guide. It covers Ravada/My Desktops, Proxmox/.vv files, keyboard and windows,
-clipboard/file sending, audio/devices and troubleshooting. Help reuses the main window.
+searchable guide. It covers Proxmox/.vv files, keyboard and windows, clipboard/file sending,
+audio/devices, disc images and troubleshooting. Ravada help is hidden with the Ravada UI.
+Help reuses the main window.
 
 The client has substantial native SPICE coverage, but full protocol parity is not
 claimed. See [the capability audit](docs/CLIENT_CAPABILITIES.md) for code evidence,

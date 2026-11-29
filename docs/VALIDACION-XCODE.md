@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `f018a83` (`main`, TUTARI-LATAM; incluye resize, clipboard, QA-03 y salida por Right Command).
+**Commit:** `main` tras la iteración 0.4.0 (ISO duales, avisos Proxmox, defaults de clipboard/Cmd, Ravada oculta).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -63,11 +63,11 @@ swift test --disable-sandbox --scratch-path .build \
   -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 ```
 
-Resultado: **533 tests pasan**, 0 fallos.
+Resultado: **556 tests pasan**, 0 fallos.
 
 ### Tests hosted de la app
 
-El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **254 tests hosted, 32 suites,
+El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **272 tests hosted, 35 suites,
 0 fallos**.
 
 ### UI tests
@@ -83,14 +83,31 @@ Los 8 UI tests pasan después de dos correcciones:
 Resultado final:
 
 ```text
-✔ 254 hosted tests, 32 suites
-✔ 8 UI tests, 0 failures
+✔ 272 hosted tests, 35 suites
+✔ 4 UI tests, 0 failures
 ** TEST SUCCEEDED **
 ```
 
 ---
 
-## 4. Mejoras de resize, clipboard y salida por Right Command
+## 4. Iteración 0.4.0: ISO, Proxmox, defaults y Ravada oculta
+
+- **ISO**: solo `.iso`/`.img`; `.dmg` se rechaza con mensaje claro; validación ISO 9660/UDF;
+  hasta **dos** imágenes a la vez; restauración ordenada tras reconectar.
+- **Proxmox**: se lee `GET /nodes/{node}/qemu/{vmid}/config` con el token y se muestran avisos
+  no bloqueantes (agente deshabilitado, display distinto de SPICE, ISO/DMG incorrecto, OS
+  probable). El SO reportado se usa solo para guiar la UI, nunca para relajar TLS/políticas.
+- **Defaults**: ⌘C/⌘V/⌘X → Ctrl por defecto; clipboard compartido por defecto con aviso
+  descartable y opt-out inmediato. El toggle de sesión sigue siendo por sesión.
+- **Toolbar**: menú compacto Session Actions con Release Mouse & Keyboard, Resize Guest to
+  Window, Toggle Full Screen y Send Ctrl+Alt+Del.
+- **Ravada**: toda la UI visible oculta con `AppFeatureFlags.ravadaUI = false`; el código y
+  sus tests quedan compilados para el futuro. Los UI tests ahora cubren Proxmox/.vv/Settings/Help.
+- **README**: actualizado con las funcionalidades y limitaciones reales.
+- **File transfer**: el protocolo no tiene destination path; vdagent guarda en su carpeta
+  configurada. La app lo explica en Help/tooltip y usa el SO de Proxmox para el texto.
+
+## 5. Mejoras de resize, clipboard y salida por Right Command
 
 ### Resize automático
 
@@ -135,8 +152,8 @@ Resultado de tests tras los fixes:
 
 ```text
 ✔ 533 paquete
-✔ 254 hosted tests, 32 suites
-✔ 8 UI tests
+✔ 272 hosted tests, 35 suites
+✔ 4 UI tests
 ** TEST SUCCEEDED **
 ```
 
@@ -144,7 +161,7 @@ QA-03 está en [docs/review/qa-03.md](review/qa-03.md).
 
 ---
 
-## 5. Ejecución manual
+## 6. Ejecución manual
 
 - La app Debug y Release arrancan sin crash.
 - Ventana principal: 1000×752, identificador `connectionsWindow`.
@@ -156,27 +173,27 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ---
 
-## 6. DMG
+## 7. DMG
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.3.1 --skip-tests --output build/dmg-0.3.1
+  scripts/make-dmg.sh --version 0.4.0 --skip-tests --output build/dmg-0.4.0
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.3.1.dmg
-SHA-256: 5bb4f7f9afc16b01c8d90b333c9ea50a4f9ff0b008774f76e36cfd63c32b9af1
+MacOS-Spice-Client-0.4.0.dmg
+SHA-256: cace2b48979cd0f1fb65132f721c1ce6121cd84faa7431614a9ad163bce4d744
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-0.3.1
-shasum -a 256 -c MacOS-Spice-Client-0.3.1.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.3.1.dmg            # OK
+cd build/dmg-0.4.0
+shasum -a 256 -c MacOS-Spice-Client-0.4.0.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.4.0.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -184,7 +201,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 7. Pendiente
+## 8. Pendiente
 
 - Probar contra un Proxmox real: abrir el `.vv` generado por la UI/API y confirmar el fix de CA,
   TLS, audio, USB/ISO y multi-monitor.
@@ -194,7 +211,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 8. Comandos útiles
+## 9. Comandos útiles
 
 ```bash
 # Build Debug
@@ -211,5 +228,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.3.1
+  scripts/make-dmg.sh --version 0.4.0
 ```
