@@ -2,11 +2,12 @@
 
 ## Consent and ownership
 
-Clipboard sharing remains opt-in. The native app offers Mac contents and requests
-or writes guest contents only for an active session with sharing enabled. Stop,
-focus loss and effective session-preference changes revoke queued sharing.
-Preference revocation is synchronous, before asynchronous UI cleanup. A response
-cannot overwrite a newer local pasteboard change.
+Clipboard sharing is on by default for new installs and can be turned off in Settings, from the
+first-launch notice or from a session's Clipboard menu. The native app offers Mac contents and
+requests or writes guest contents only for an active session with sharing enabled. Stop, focus
+loss and effective session-preference changes revoke queued sharing. Preference revocation is
+synchronous, before asynchronous UI cleanup. A response cannot overwrite a newer local
+pasteboard change.
 
 Wire-owned agent, negotiation and guest ownership observations travel with each
 delivery. A new GRAB or RELEASE retires earlier ownership before the UI consumes
@@ -52,21 +53,36 @@ not offer the capability), and toggles sharing **for that session only**. The Ge
 `shareClipboard` setting is the default; the toolbar choice is a nonpersistent session override
 (`ClipboardSharingPreference`) that does not write UserDefaults, does not affect other open
 sessions and is carried across reconnect in `SessionCarryOver`. Once overridden, later General
-changes do not touch that session. The effective default remains off. Turning sharing on — from
-the toolbar or by a General change while the session still follows it — revokes stale queued
-delivery and polls immediately, so the current Mac clipboard is offered without waiting for the
-500 ms timer; the long-lived poll remains the fallback.
+changes do not touch that session. The effective General default is on for new installs, with a
+persisted opt-out. Turning sharing on — from the toolbar or by a General change while the
+session still follows it — revokes stale queued delivery and polls immediately, so the current
+Mac clipboard is offered without waiting for the 500 ms timer; the long-lived poll remains the
+fallback.
 
-Guests paste with their own shortcut. Command is forwarded as Windows/Super, so ⌘V is not
-Ctrl+V in Windows/Linux guests and the app documents that instead of silently remapping keys.
-While the display view is first responder, ⌘C/⌘V/⌘X are never probed in the live main menu and
-are never performed by the app's Edit menu: they are guest input (Super+key by default, Ctrl+key
-with the mapping). This closes the A01 hole where the Edit menu's Copy/Paste could swallow the
-guest's copy and paste.
+## First-launch notice (2026-11-28)
 
-The optional "Send ⌘C, ⌘V and ⌘X as Ctrl+C, Ctrl+V and Ctrl+X" setting is off by default,
-requires Command forwarding, and maps only plain Command chords. It is read when a session
-starts, so like Command forwarding it applies to new sessions. While it is on, the Command
+Because sharing is now on by default, a dismissible inline banner explains at launch that the
+Mac clipboard is shared while a session window is active. It is never a modal: it sits above the
+main window's navigation bar (and above a session's display while sharing is on), so it cannot
+block the UI, a connection or a UI test. "Turn Off Clipboard Sharing" sets `shareClipboard` to
+false; the dismiss button only acknowledges. The acknowledgement is persisted under
+`clipboardSharingWarningAcknowledged`, so the notice does not nag on later launches. Settings ▸
+General ▸ Clipboard ("Show the Clipboard Sharing Notice Again") and Help ▸ Show Clipboard
+Sharing Notice call `ClipboardSharingNotice.reset()` to bring it back. Launch automation:
+`SPICECLIENT_CLIPBOARD_WARNING=always|never` (or `-SPICEClientClipboardWarningAlways/Never`)
+forces the choice, and XCTest runs suppress the notice unless forced on; UI tests set the
+environment explicitly.
+
+Guests paste with their own shortcut. Command is forwarded as Windows/Super by default, so ⌘V is
+not Ctrl+V in Windows/Linux guests unless the editing mapping is on. The mapping is on for new
+installs: plain ⌘C/⌘V/⌘X are sent as the guest's Ctrl+C/V/X (⌘V pastes in Windows/Linux; Cmd+V
+only pastes in a macOS guest), and every other Command chord still goes as Windows/Super. While
+the display view is first responder, ⌘C/⌘V/⌘X are never probed in the live main menu and are
+never performed by the app's Edit menu: they are guest input.
+
+The "Send ⌘C, ⌘V and ⌘X as Ctrl+C, Ctrl+V and Ctrl+X" setting is on by default, requires
+Command forwarding, and maps only plain Command chords. It is read when a session starts, so
+like Command forwarding it applies to new sessions. While it is on, the Command
 press does **not** forward Super eagerly: a mapped chord sends only Ctrl+key, so the guest never
 sees a bare Windows-key down/up pair (Start menu / desktop overview) before its paste (QA3-01).
 A non-mapped Command chord lazily presses Super immediately before its key-down, and Command
