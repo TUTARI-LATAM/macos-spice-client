@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `c33f7f1` (`main`, TUTARI-LATAM; incluye resize/clipboard + fixes QA-03).
+**Commit:** `f018a83` (`main`, TUTARI-LATAM; incluye resize, clipboard, QA-03 y salida por Right Command).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -67,7 +67,7 @@ Resultado: **533 tests pasan**, 0 fallos.
 
 ### Tests hosted de la app
 
-El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **252 tests hosted, 31 suites,
+El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **254 tests hosted, 32 suites,
 0 fallos**.
 
 ### UI tests
@@ -83,14 +83,14 @@ Los 8 UI tests pasan después de dos correcciones:
 Resultado final:
 
 ```text
-✔ 252 hosted tests, 31 suites
+✔ 254 hosted tests, 32 suites
 ✔ 8 UI tests, 0 failures
 ** TEST SUCCEEDED **
 ```
 
 ---
 
-## 4. Mejoras de resize y clipboard (QA-03)
+## 4. Mejoras de resize, clipboard y salida por Right Command
 
 ### Resize automático
 
@@ -105,6 +105,16 @@ los cambios de tamaño. Ahora:
 - el menú **Session → Resize Guest to Window** permite forzarlo, apuntando al head de la ventana
   activa;
 - cambiar la preferencia de resize en una sesión abierta se aplica de inmediato.
+
+### Salir de la interfaz / puntero capturado
+
+- **Right Command** (⌘ derecho) mientras el puntero está capturado libera el puntero y todas
+  las teclas/botones que el guest crea pulsados, en **todas** las sesiones. No se envía al
+  guest; si el puntero no está capturado, Right Command sigue comportándose como Super.
+- El menú **Session → Release Mouse & Keyboard** hace lo mismo, útil si preferís el menú.
+- El hotkey `release-cursor` del `.vv` sigue funcionando (por defecto `Ctrl+Alt+R`).
+- Motivo: con varias ventanas y captura de ratón, cada sesión puede retener el puntero; el
+  escape global evita quedar atrapado en una ventana.
 
 ### Clipboard
 
@@ -125,7 +135,7 @@ Resultado de tests tras los fixes:
 
 ```text
 ✔ 533 paquete
-✔ 252 hosted tests, 31 suites
+✔ 254 hosted tests, 32 suites
 ✔ 8 UI tests
 ** TEST SUCCEEDED **
 ```
@@ -150,23 +160,23 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.3.0 --skip-tests --output build/dmg-0.3.0
+  scripts/make-dmg.sh --version 0.3.1 --skip-tests --output build/dmg-0.3.1
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.3.0.dmg
-SHA-256: 92122e05dae1414c670c6e555946f5a1cdebfdbedd7446bc4bfa8fbb619a43f4
+MacOS-Spice-Client-0.3.1.dmg
+SHA-256: 5bb4f7f9afc16b01c8d90b333c9ea50a4f9ff0b008774f76e36cfd63c32b9af1
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-0.3.0
-shasum -a 256 -c MacOS-Spice-Client-0.3.0.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.3.0.dmg            # OK
+cd build/dmg-0.3.1
+shasum -a 256 -c MacOS-Spice-Client-0.3.1.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.3.1.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -201,5 +211,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.3.0
+  scripts/make-dmg.sh --version 0.3.1
 ```
