@@ -16,7 +16,10 @@ struct ClipboardControllerLifecycleTests {
         #expect(await fixture.probe.actions.last == .provide(.utf8Text, Array("Mac text".utf8)))
         fixture.board.clearContents(); fixture.board.setString("new local text", forType: .string)
         await fixture.deliver(.request(selection: .clipboard, type: .utf8Text))
-        #expect(await fixture.probe.actions.last == .provide(.utf8Text, []))
+        // The periodic poll may append a fresh offer after the request; assert the stale offer
+        // is answered with an empty payload rather than depending on it being the very last
+        // action.
+        #expect(await fixture.probe.actions.contains(.provide(.utf8Text, [])))
         await fixture.deliver(.grab(selection: .clipboard, types: [.utf8Text]))
         await fixture.deliver(.data(selection: .clipboard, type: .utf8Text, bytes: Array("Guest text".utf8)))
         #expect(fixture.board.string(forType: .string) == "Guest text")
