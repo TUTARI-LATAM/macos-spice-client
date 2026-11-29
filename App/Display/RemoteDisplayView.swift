@@ -25,7 +25,7 @@ final class RemoteDisplayView: NSView {
     var acceptsGuestInput = true
     /// Forward Command-key combinations (as the Windows key) except reserved ones.
     var sendsCommandToGuest = true
-    /// Opt-in: send plain ⌘C/⌘V/⌘X to the guest as Ctrl+C/V/X instead of Super+C/V/X.
+    /// Send plain ⌘C/⌘V/⌘X to the guest as Ctrl+C/V/X instead of Super+C/V/X (General default on).
     var mapsCommandEditingToControl = false
 
     /// Client mode = absolute pointer; server mode = relative with pointer lock.
