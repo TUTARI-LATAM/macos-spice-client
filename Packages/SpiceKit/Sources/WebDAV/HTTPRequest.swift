@@ -199,16 +199,24 @@ public enum HTTPRequestParser {
         }
 
         // Framing: reject every ambiguous or unsupported combination.
-        let transferEncodings = commaTokens(headers.allValues("Transfer-Encoding"))
+        let transferEncodingValues = headers.allValues("Transfer-Encoding")
         let contentLengths = headers.allValues("Content-Length")
-        if !transferEncodings.isEmpty && !contentLengths.isEmpty {
+        if !transferEncodingValues.isEmpty && !contentLengths.isEmpty {
             throw .conflictingFraming
         }
         let framing: HTTPBodyFraming
-        if !transferEncodings.isEmpty {
-            let tokens = transferEncodings.map { $0.lowercased() }
-            guard tokens == ["chunked"] else {
-                throw .unsupportedTransferEncoding(transferEncodings.joined(separator: ","))
+        if !transferEncodingValues.isEmpty {
+            // A `Transfer-Encoding` field that yields no token (`Transfer-Encoding:`
+            // with an empty/whitespace value, or `a,,b`) is invalid. Treating it as
+            // "no encoding" would select a different body framing than a peer that
+            // rejects the field and is the classic request-smuggling shape, so it is
+            // an error rather than a silent fallback. Only one `chunked` coding is
+            // accepted (RFC 7230 §3.3.3).
+            let tokens = strictCommaTokens(transferEncodingValues)
+            guard let tokens, tokens.map({ $0.lowercased() }) == ["chunked"] else {
+                throw .unsupportedTransferEncoding(
+                    tokens?.joined(separator: ",")
+                        ?? transferEncodingValues.joined(separator: ","))
             }
             framing = .chunked
         } else if !contentLengths.isEmpty {
@@ -227,7 +235,8 @@ public enum HTTPRequestParser {
             framing = .none
         }
 
-        if let value = headers.first("Expect") {
+        let expectValues = headers.allValues("Expect")
+        for value in expectValues {
             let expectations = commaTokens([value]).map { $0.lowercased() }
             guard expectations == ["100-continue"] else {
                 throw .invalidExpectation(value)
@@ -347,6 +356,20 @@ public enum HTTPRequestParser {
             for part in value.split(separator: ",", omittingEmptySubsequences: true) {
                 let token = part.trimmingCharacters(in: .whitespaces)
                 if !token.isEmpty { tokens.append(token) }
+            }
+        }
+        return tokens
+    }
+
+    /// Like `commaTokens`, but `nil` when any list element is empty. Used for
+    /// framing-relevant fields where an empty element must not be silently dropped.
+    private static func strictCommaTokens(_ values: [String]) -> [String]? {
+        var tokens: [String] = []
+        for value in values {
+            for part in value.split(separator: ",", omittingEmptySubsequences: false) {
+                let token = part.trimmingCharacters(in: .whitespaces)
+                guard !token.isEmpty else { return nil }
+                tokens.append(token)
             }
         }
         return tokens

@@ -167,6 +167,89 @@ struct HTTPConnectionTests {
         #expect(Array(delegate.chunks.joined()) == Array("Z".utf8))
     }
 
+    @Test func chunkExtensionsAreIgnored() {
+        let delegate = StubDelegate()
+        delegate.begin = { _ in .receiveBody(.forward) }
+        delegate.finish = { _ in HTTPResponse(status: .created) }
+        let connection = HTTPConnection(clientID: 1, limits: .default, delegate: delegate)
+        let raw = "PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            + "5;name=value;flag\r\nhello\r\n0\r\n\r\n"
+        let output = responseText(drive(connection, Array(raw.utf8)))
+        #expect(output.hasPrefix("HTTP/1.1 201 Created"))
+        #expect(Array(delegate.chunks.joined()) == Array("hello".utf8))
+    }
+
+    @Test func chunkSizeOverflowIsRejectedWithoutTrapping() {
+        let delegate = StubDelegate()
+        delegate.begin = { _ in .receiveBody(.forward) }
+        let connection = HTTPConnection(clientID: 1, limits: .default, delegate: delegate)
+        let raw = "PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            + "FFFFFFFFFFFFFFFF\r\n"
+        let output = responseText(drive(connection, Array(raw.utf8)))
+        #expect(output.hasPrefix("HTTP/1.1 400 Bad Request"))
+        #expect(connection.isFinished)
+    }
+
+    @Test func hostileTrailerLineIs400() {
+        let delegate = StubDelegate()
+        delegate.begin = { _ in .receiveBody(.forward) }
+        let connection = HTTPConnection(clientID: 1, limits: .default, delegate: delegate)
+        var raw = Array("PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".utf8)
+        raw += Array("1\r\nZ\r\n0\r\n".utf8)
+        raw += Array("Bad Trailer: v\r\n".utf8)  // space in the field name
+        raw += Array("\r\n".utf8)
+        let output = responseText(drive(connection, Array(raw)))
+        #expect(output.hasPrefix("HTTP/1.1 400 Bad Request"))
+    }
+
+    @Test func emptyTransferEncodingCannotSmuggleAPipelinedRequest() {
+        let delegate = StubDelegate()
+        delegate.begin = { _ in .receiveBody(.forward) }
+        delegate.finish = { _ in HTTPResponse(status: .created) }
+        let connection = HTTPConnection(clientID: 1, limits: .default, delegate: delegate)
+        let raw = "PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: \r\n\r\n"
+            + "GET /smuggled HTTP/1.1\r\nHost: h\r\n\r\n"
+        let output = responseText(drive(connection, Array(raw.utf8)))
+        #expect(output.hasPrefix("HTTP/1.1 400 Bad Request"))
+        #expect(delegate.didBegin.isEmpty, "the body bytes must not be parsed as a request")
+    }
+
+    @Test func randomInputStaysBoundedAndNeverCrashes() {
+        var state: UInt64 = 0x5EED_1234_ABCD_0001
+        func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        for iteration in 0 ..< 200 {
+            let delegate = StubDelegate()
+            delegate.begin = { _ in .receiveBody(.forward) }
+            delegate.finish = { _ in HTTPResponse(status: .ok) }
+            let connection = HTTPConnection(clientID: Int64(iteration), limits: .default, delegate: delegate)
+            let byteCount = Int(next() % 4096)
+            var bytes: [UInt8] = []
+            for _ in 0 ..< byteCount {
+                // Bias towards CR/LF/colon/hex/space so more structural paths are hit.
+                switch next() % 8 {
+                case 0: bytes.append(0x0D)
+                case 1: bytes.append(0x0A)
+                case 2: bytes.append(0x3A)
+                case 3: bytes.append(0x20)
+                case 4: bytes.append(0x30 + UInt8(next() % 10))
+                default: bytes.append(UInt8(truncatingIfNeeded: next() % 26) + 0x41)
+                }
+            }
+            connection.receive(bytes)
+            _ = connection.drainOutput()
+            #expect(connection.pendingInputBytes <= HTTPLimits.default.maxInputBufferBytes
+                || connection.isClosed)
+            #expect(connection.pendingOutputBytes <= HTTPConnection.maxOutputBufferBytes
+                + HTTPConnection.streamReadBytes * 2)
+        }
+    }
+
     @Test func malformedChunkedBodyIs400() {
         let delegate = StubDelegate()
         delegate.begin = { _ in .receiveBody(.forward) }
