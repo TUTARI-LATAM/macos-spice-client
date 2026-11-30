@@ -59,6 +59,20 @@ public struct ProxmoxVM: Sendable, Hashable, Identifiable {
     }
 }
 
+/// `GET /nodes/{node}/qemu/{vmid}/status/current`: the power state plus the fields used to
+/// verify that a reboot really restarted the guest.
+public struct ProxmoxVMStatusDetail: Sendable, Hashable {
+    /// `running`, `paused`, `stopped`, … (`qmpstatus` when QEMU reports `running`).
+    public var status: String
+    /// VM uptime in seconds, when Proxmox reports it. A restart resets it to a smaller value.
+    public var uptime: Int?
+
+    public init(status: String, uptime: Int? = nil) {
+        self.status = status
+        self.uptime = uptime
+    }
+}
+
 /// `POST /nodes/{node}/qemu/{vmid}/status/{action}`.
 public enum ProxmoxPowerAction: String, Sendable, CaseIterable {
     case start, shutdown, reboot, reset, stop, suspend, resume
