@@ -76,6 +76,14 @@ struct SessionView: View {
         } message: {
             Text(controller.audio.errorMessage ?? "")
         }
+        .alert("Folder Sharing", isPresented: Binding(
+            get: { controller.folderShare.errorMessage != nil },
+            set: { if !$0 { controller.folderShare.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(controller.folderShare.errorMessage ?? "")
+        }
         .alert("Power", isPresented: Binding(
             get: { controller.powerError != nil },
             set: { if !$0 { controller.powerError = nil } }
@@ -104,6 +112,8 @@ struct SessionView: View {
                     USBToolbarItems(usb: controller.usb, connected: controller.phase == .connected)
                 }
                 FileTransferToolbarItem(files: controller.files, connected: controller.phase == .connected)
+                FolderShareToolbarItem(folder: controller.folderShare,
+                                       connected: controller.phase == .connected)
                 ClipboardToolbarItem(controller: controller, connected: controller.phase == .connected)
                 MicrophoneToolbarItem(audio: controller.audio, connected: controller.phase == .connected)
                 if controller.vmRef != nil {

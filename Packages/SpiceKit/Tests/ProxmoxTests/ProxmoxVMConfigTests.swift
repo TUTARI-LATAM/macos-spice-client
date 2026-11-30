@@ -70,6 +70,58 @@ struct ProxmoxVMConfigTests {
         #expect(ProxmoxDisplay(vga: "QXL").isSPICE)
     }
 
+    @Test func folderSharingIsParsedFromSpiceEnhancements() throws {
+        let enabled = try config("""
+        {"ostype": "l26", "agent": "1", "vga": "qxl", "spice_enhancements": "foldersharing=1"}
+        """)
+        #expect(enabled.spiceEnhancements == "foldersharing=1")
+        #expect(enabled.folderSharingEnabled == true)
+
+        let withOtherSettings = try config("""
+        {"ostype": "l26", "spice_enhancements": "videostreaming=all,foldersharing=1"}
+        """)
+        #expect(withOtherSettings.folderSharingEnabled == true)
+
+        let disabled = try config("""
+        {"ostype": "l26", "agent": "1", "vga": "qxl", "spice_enhancements": "foldersharing=0"}
+        """)
+        #expect(disabled.folderSharingEnabled == false)
+
+        let otherEnhancementsOnly = try config("""
+        {"ostype": "l26", "spice_enhancements": "videostreaming=all"}
+        """)
+        #expect(otherEnhancementsOnly.folderSharingEnabled == false,
+                "A configured Spice Enhancements list without foldersharing defaults it off")
+
+        let absent = try config("""
+        {"ostype": "l26", "agent": "1", "vga": "qxl"}
+        """)
+        #expect(absent.spiceEnhancements == nil)
+        #expect(absent.folderSharingEnabled == nil, "Only an explicit value is reported as a misconfiguration")
+    }
+
+    @Test func folderSharingDisabledIsOnlyWarnedWhenExplicitlyConfigured() throws {
+        let explicitlyOff = try config("""
+        {"ostype": "l26", "agent": "1", "vga": "qxl", "spice_enhancements": "foldersharing=0"}
+        """)
+        #expect(ProxmoxConfigWarning.warnings(for: explicitlyOff) == [.folderSharingDisabled])
+        let warning = try #require(ProxmoxConfigWarning.warnings(for: explicitlyOff).first)
+        #expect(warning.title.contains("Folder sharing"))
+        #expect(warning.message.contains("spice_enhancements"))
+        #expect(warning.message.contains("spice-webdavd"))
+
+        let enabled = try config("""
+        {"ostype": "l26", "agent": "1", "vga": "qxl", "spice_enhancements": "foldersharing=1"}
+        """)
+        #expect(ProxmoxConfigWarning.warnings(for: enabled).isEmpty)
+
+        let absent = try config("""
+        {"ostype": "l26", "agent": "1", "vga": "qxl"}
+        """)
+        #expect(ProxmoxConfigWarning.warnings(for: absent).isEmpty,
+                "Most VMs don't enable folder sharing; absence must not produce a warning on every connect")
+    }
+
     @Test func cloudInitAndDisksAreNotReportedAsDiscImages() throws {
         let config = try config("""
         {

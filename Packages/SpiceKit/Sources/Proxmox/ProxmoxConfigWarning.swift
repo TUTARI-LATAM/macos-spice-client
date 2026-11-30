@@ -7,6 +7,8 @@ import Foundation
 public enum ProxmoxConfigWarning: Sendable, Hashable, Identifiable {
     /// `agent` is missing or not `1`.
     case guestAgentDisabled
+    /// `spice_enhancements` is configured but does not enable folder sharing.
+    case folderSharingDisabled
     /// `vga` is not Proxmox's SPICE display option (QXL).
     case displayIsNotSPICE(ProxmoxDisplay)
     /// A CD/DVD volume is a DMG, which is never a valid ISO/UDF CD-ROM image.
@@ -19,6 +21,7 @@ public enum ProxmoxConfigWarning: Sendable, Hashable, Identifiable {
     public var id: String {
         switch self {
         case .guestAgentDisabled: "agent"
+        case .folderSharingDisabled: "foldersharing"
         case .displayIsNotSPICE(let display): "display:\(display.displayName)"
         case .discImageIsDMG(let fileName): "dmg:\(fileName)"
         case .discImageFormatUnsupported(let fileName): "format:\(fileName)"
@@ -29,6 +32,7 @@ public enum ProxmoxConfigWarning: Sendable, Hashable, Identifiable {
     public var title: String {
         switch self {
         case .guestAgentDisabled: "Guest agent is disabled"
+        case .folderSharingDisabled: "Folder sharing is off"
         case .displayIsNotSPICE: "Display isn't set to SPICE"
         case .discImageIsDMG: "DMG can't be used as a CD-ROM"
         case .discImageFormatUnsupported: "Disc image format may not work"
@@ -42,6 +46,11 @@ public enum ProxmoxConfigWarning: Sendable, Hashable, Identifiable {
             "The VM's QEMU guest agent is disabled (agent: 0). Clipboard sharing, sending files and "
                 + "automatic guest resizing need it. Enable the QEMU Guest Agent in the VM's Options "
                 + "and install spice-vdagent in the guest."
+        case .folderSharingDisabled:
+            "The VM's Spice Enhancements are configured but folder sharing is off, so the guest "
+                + "cannot mount a shared Mac folder. Enable Spice Enhancements → Folder Sharing "
+                + "(qm set <vmid> -spice_enhancements foldersharing=1) and run spice-webdavd in "
+                + "the guest if you want to use folder sharing. Nothing else is affected."
         case .displayIsNotSPICE(let display):
             "The VM's display is set to \(display.displayName). Proxmox's SPICE display option uses "
                 + "QXL (vga: qxl); choose Display → SPICE in the VM hardware if the console or guest "
@@ -64,6 +73,9 @@ public enum ProxmoxConfigWarning: Sendable, Hashable, Identifiable {
     public static func warnings(for config: ProxmoxVMConfig) -> [ProxmoxConfigWarning] {
         var warnings: [ProxmoxConfigWarning] = []
         if !config.agentEnabled { warnings.append(.guestAgentDisabled) }
+        // Only an explicit `spice_enhancements` without folder sharing is a misconfiguration:
+        // warning when the key is absent would flag nearly every VM on every connection.
+        if config.folderSharingEnabled == false { warnings.append(.folderSharingDisabled) }
         if !config.display.isSPICE { warnings.append(.displayIsNotSPICE(config.display)) }
         for image in config.discImages {
             switch image.format {

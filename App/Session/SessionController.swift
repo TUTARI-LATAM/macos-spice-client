@@ -60,6 +60,9 @@ final class SessionController: RemoteDisplayViewDelegate {
     var powerError: String?
     private(set) var powerBusy = false
     let smartcard: SmartcardController
+    /// Folder sharing over the SPICE webdav channel for this session (AGENTS.md §7f).
+    /// The controller owns the folder choice and its security scope; the session serves it.
+    let folderShare: FolderShareController
     /// Effective clipboard sharing for this session: the General default until the user
     /// chooses otherwise from the session toolbar, then a nonpersistent session override.
     let clipboardSharing: ClipboardSharingPreference
@@ -94,6 +97,9 @@ final class SessionController: RemoteDisplayViewDelegate {
          recovery: SessionRecoveryEnvironment = .live,
          resizeDebounce: Duration = .milliseconds(300),
          resizeRequestPerformer: (@MainActor (GuestMonitorLayout, [MonitorResizeAuthorization]) async -> Bool)? = nil,
+         // A reconnect hands the previous session's shared folder and its security scope to
+         // this controller; a new app launch starts with no folder selected.
+         folderShareHandoff: FolderShareController.Handoff? = nil,
          ravadaReconnect: @escaping @MainActor (RavadaSessionOrigin) async throws -> RavadaReconnectTicket = {
              try await MainWindowController.shared.reconnectProfile(for: $0)
          }) {
@@ -116,6 +122,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         }
         self.usb = USBController(session: session, profile: profile, guestOS: guestOS)
         self.smartcard = SmartcardController(session: session, usb: usb)
+        self.folderShare = FolderShareController(session: session, handoff: folderShareHandoff)
         let clipboardSharing = ClipboardSharingPreference(
             settings: settings, sessionOverride: reconnect?.carryOver.clipboardSharing)
         self.clipboardSharing = clipboardSharing
@@ -158,6 +165,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         usb.start()
         smartcard.start()
         clipboard.start()
+        folderShare.start()
         audio.start()
         let audioSupport = audio.support
         tasks.append(Task {
@@ -222,6 +230,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         usb.stop()
         smartcard.stop()
         clipboard.stop()
+        folderShare.stop()
         audio.stop()
         files.cancel()
         let session = self.session
@@ -475,8 +484,10 @@ final class SessionController: RemoteDisplayViewDelegate {
         switch event {
         case .state(.connecting):
             phase = .connecting
+            folderShare.sessionPhaseDidChange(connected: false)
         case .state(.connected):
             phase = .connected
+            folderShare.sessionPhaseDidChange(connected: true)
             connectedAt = .now
             session.send(.capsLock(NSEvent.modifierFlags.contains(.capsLock)))
             if reconnect != nil { announce(String(localized: "Reconnected to \(title)")) }
@@ -485,6 +496,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         case .state(.disconnected(let failure)):
             resizeTask?.cancel()
             displays?.stop()
+            folderShare.sessionPhaseDidChange(connected: false)
             sessionEnded(failure)
         case .state(.idle):
             break

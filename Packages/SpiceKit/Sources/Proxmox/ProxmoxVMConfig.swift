@@ -116,12 +116,19 @@ public struct ProxmoxVMConfig: Sendable, Hashable {
     /// Raw `vga` value, when present (defaults to `std`).
     public var vga: String?
     public var display: ProxmoxDisplay
+    /// Raw `spice_enhancements` value, e.g. `foldersharing=1`.
+    public var spiceEnhancements: String?
+    /// Proxmox's Spice Enhancements → Folder Sharing (`spice_enhancements: foldersharing=1`).
+    /// `nil` when the key is absent, so callers can distinguish "not configured" from an
+    /// explicit off value.
+    public var folderSharingEnabled: Bool?
     /// CD/DVD volumes that Proxmox would present to the guest.
     public var discImages: [ProxmoxConfigDiscImage]
     /// Raw values of the VM's drive keys (`ide*`, `sata*`, `scsi*`, `virtio*`, `cdrom`).
     public var driveKeys: [String: String]
 
     public init(ostype: String? = nil, agentConfig: String? = nil, vga: String? = nil,
+                spiceEnhancements: String? = nil,
                 discImages: [ProxmoxConfigDiscImage] = [], driveKeys: [String: String] = [:]) {
         self.ostype = ostype
         self.guestOS = ProxmoxGuestOS(ostype: ostype)
@@ -129,8 +136,10 @@ public struct ProxmoxVMConfig: Sendable, Hashable {
         self.agentEnabled = Self.isAgentEnabled(agentConfig)
         self.vga = vga
         self.display = ProxmoxDisplay(vga: vga)
-        self.discImages = discImages
         self.driveKeys = driveKeys
+        self.spiceEnhancements = spiceEnhancements
+        self.folderSharingEnabled = Self.folderSharingEnabled(in: spiceEnhancements)
+        self.discImages = discImages
     }
 
     /// Decodes the `data` object returned by `GET /nodes/{node}/qemu/{vmid}/config`.
@@ -147,11 +156,29 @@ public struct ProxmoxVMConfig: Sendable, Hashable {
         let uniqueImages = images.filter { seenVolumes.insert($0.volume).inserted }
         self.init(ostype: Self.text(json["ostype"]), agentConfig: Self.text(json["agent"]),
                   vga: Self.text(json["vga"]),
+                  spiceEnhancements: Self.text(json["spice_enhancements"]),
                   discImages: uniqueImages.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending },
                   driveKeys: drives)
     }
 
     // MARK: Parsing helpers
+
+    /// Parses `spice_enhancements` (`foldersharing=1`, possibly with other settings).
+    /// Absent key → `nil`; present but without `foldersharing` → `false` (Proxmox defaults it
+    /// off); explicit value → its boolean interpretation.
+    static func folderSharingEnabled(in config: String?) -> Bool? {
+        guard let config else { return nil }
+        for token in config.split(separator: ",") {
+            let parts = token.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "foldersharing" else {
+                continue
+            }
+            return ["1", "on", "true", "yes"].contains(
+                parts[1].trimmingCharacters(in: .whitespaces).lowercased())
+        }
+        return false
+    }
 
     static func isAgentEnabled(_ config: String?) -> Bool {
         guard let config else { return false }
