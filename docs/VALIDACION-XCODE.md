@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `main` tras la iteración 0.5.0 (WebDAV folder sharing + fixes QA).
+**Commit:** `main` tras la iteración 0.6.0 (About/versión, preparación de VM Proxmox y comandos por OS).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -63,11 +63,11 @@ swift test --disable-sandbox --scratch-path .build \
   -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 ```
 
-Resultado: **814 tests pasan**, 0 fallos.
+Resultado: **846 tests pasan**, 0 fallos.
 
 ### Tests hosted de la app
 
-El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **292 tests hosted, 36 suites,
+El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **302 tests hosted, 38 suites,
 0 fallos**.
 
 ### UI tests
@@ -83,7 +83,7 @@ Los 8 UI tests pasan después de dos correcciones:
 Resultado final:
 
 ```text
-✔ 292 hosted tests, 36 suites
+✔ 302 hosted tests, 38 suites
 ✔ 4 UI tests, 0 failures
 ** TEST SUCCEEDED **
 ```
@@ -125,7 +125,25 @@ Resultado final:
   absoluto de gvfs) y agregó regresiones.
 - **Validación live pendiente**: Kali/gvfs y davfs2; Windows WebClient no reclamado.
 
-## 6. Mejoras de resize, clipboard y salida por Right Command
+## 6. Iteración 0.6.0: About, preparación de VM y comandos por OS
+
+- **About**: ventana propia que lee `CFBundleShortVersionString`/`CFBundleVersion`; el
+  proyecto pasa a `MARKETING_VERSION 0.6.0` y `make-dmg.sh` falla si el Info.plist del .app
+  no coincide con `--version`. Así no vuelve a pasar un About 0.1 con un DMG 0.5.
+- **Un botón en Virtual Machines**: lee `/config`, calcula el plan (Spice Enhancements →
+  foldersharing=1, `vga: qxl` si no es SPICE, `agent` habilitado preservando opciones),
+  escribe con `PUT /config` + digest y hace un **stop/start completo** para que QEMU aplique
+  los cambios; una VM detenida se arranca. Nunca cambia ostype, discos, red ni TLS.
+- **Permisos**: el token necesita VM.Audit, VM.Config.Options, VM.Config.HWType, VM.PowerMgmt
+  y VM.GuestAgent.Audit; un 403 se muestra antes de tocar la alimentación.
+- **Detección de OS**: `agent/get-osinfo` best-effort (Kali/Ubuntu/Debian, RHEL/Fedora/Rocky,
+  SUSE, Arch, Windows Server); si el agente no responde se muestran comandos genéricos.
+  La hoja posterior incluye la lista copiable (`apt`/`dnf`/`zypper`/`pacman`, systemctl,
+  mount gvfs/davfs2, WebClient de Windows con la limitación de LOCK).
+- **Validación live pendiente**: ejecutar el botón contra una VM real y comprobar que el
+  stop/start deja `vga: qxl`, `agent: 1` y `spice_enhancements` activos antes de montar.
+
+## 7. Mejoras de resize, clipboard y salida por Right Command
 
 ### Resize automático
 
@@ -170,7 +188,7 @@ Resultado de tests tras los fixes:
 
 ```text
 ✔ 533 paquete
-✔ 292 hosted tests, 36 suites
+✔ 302 hosted tests, 38 suites
 ✔ 4 UI tests
 ** TEST SUCCEEDED **
 ```
@@ -179,7 +197,7 @@ QA-03 está en [docs/review/qa-03.md](review/qa-03.md).
 
 ---
 
-## 7. Ejecución manual
+## 8. Ejecución manual
 
 - La app Debug y Release arrancan sin crash.
 - Ventana principal: 1000×752, identificador `connectionsWindow`.
@@ -191,27 +209,27 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ---
 
-## 8. DMG
+## 9. DMG
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.5.0 --skip-tests --output build/dmg-0.5.0
+  scripts/make-dmg.sh --version 0.6.0 --skip-tests --output build/dmg-0.6.0
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.5.0.dmg
-SHA-256: 60c24bc901477c5c094e22f32e1793b57ad8eb3836c70b33715bbd1b7872e181
+MacOS-Spice-Client-0.6.0.dmg
+SHA-256: 68f0e244aad70b031c781029acf64f3b2512dbfb49a5483e1a19eacdba63ed55
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-0.5.0
-shasum -a 256 -c MacOS-Spice-Client-0.5.0.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.5.0.dmg            # OK
+cd build/dmg-0.6.0
+shasum -a 256 -c MacOS-Spice-Client-0.6.0.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.6.0.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -219,7 +237,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 9. Pendiente
+## 10. Pendiente
 
 - Probar contra un Proxmox real: abrir el `.vv` generado por la UI/API y confirmar el fix de CA,
   TLS, audio, USB/ISO y multi-monitor.
@@ -229,7 +247,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 10. Comandos útiles
+## 11. Comandos útiles
 
 ```bash
 # Build Debug
@@ -246,5 +264,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.5.0
+  scripts/make-dmg.sh --version 0.6.0
 ```

@@ -269,6 +269,9 @@ Goal: pick an `.iso` on the Mac and have it appear in the guest as a CD/DVD driv
 - `ProxmoxVMConfig` types the VM config: `ostype` (→ `ProxmoxGuestOS`), `agent`, `vga` (Proxmox stores its display type here; `qxl`/`qxl2…4` are the SPICE option) and the CD/DVD volumes (`ide*/sata*/scsi*/virtio*/cdrom` with `media=cdrom`; cloud-init drives are excluded). It is fetched best-effort on Connect, before the short-lived ticket, and failures never block the console.
 - `ProxmoxConfigWarning` surfaces non-blocking warnings in the Virtual Machines window: guest agent disabled (clipboard/file transfer/resize need it), display not SPICE, a DMG/unsupported disc image, and a disc image whose name suggests the wrong OS family. Warnings are dismissed by the user and never silently refuse a connection; display-not-SPICE also stays warn-and-allow. The reported OS is used only for guidance (file-transfer destination note, ISO picker message), never to weaken TLS, filters or attachment policy.
 - File transfer destination: the SPICE FILE_XFER protocol has no destination path. spice-vdagent writes the file to the guest's own configured folder (Windows agent: user's Desktop; Linux agent: configured Desktop/Downloads), so the app must not invent a destination. Help and the session file-transfer tooltip state this, with OS-aware wording when the Proxmox config is known.
+- One-button VM preparation (`ProxmoxStore.prepareForFolderSharing`): reads current `/config` with digest, plans only `spice_enhancements` (adds `foldersharing=1` while preserving other values), `vga: qxl` when the display is not SPICE, and enabling `agent` while preserving its options; writes via `PUT /config`, then performs a **full stop/start** for running/paused VMs (start for stopped) because a guest reboot may keep the same QEMU process and leave hardware changes pending. Never changes ostype, disks, network or TLS. A 403 is reported before any power action. The confirmation sheet lists every change and warns about unsaved work.
+- Guest setup is manual after preparation: `guestOSInfo` uses `POST /agent/get-osinfo` (best effort, requires `VM.GuestAgent.Audit`); `GuestFolderSharingInstructions` maps Debian/Kali/Ubuntu, RHEL family, SUSE, Arch and Windows Server to copyable commands and clearly marks Windows WebDAV writes as unsupported (`LOCK`/`UNLOCK` missing) and the agent-missing fallback. The token needs VM.Config.Options, VM.Config.HWType, VM.PowerMgmt and VM.GuestAgent.Audit in addition to VM.Audit.
+- Versioning: `MARKETING_VERSION` is the source of truth; the custom About window reads `CFBundleShortVersionString`/`CFBundleVersion`, and `scripts/make-dmg.sh` refuses to package a .app whose Info.plist version differs from `--version`. Do not hardcode an app version in Swift. Release versions are `0.x.y`; bump both project and DMG when shipping.
 
 ## 7e. Ravada portal and connection-download helper (M8)
 
@@ -372,8 +375,9 @@ Goal: pick an `.iso` on the Mac and have it appear in the guest as a CD/DVD driv
 - Guest prerequisites: Proxmox VM **Spice Enhancements → Folder Sharing**
   (`qm set <vmid> -spice_enhancements foldersharing=1`), guest `spice-webdavd`; Linux mounts
   `dav://localhost:9843` (gvfs) or davfs2. Without the daemon the channel stays in `waitingForGuest`.
-- The app exposes a Folder menu in the VDI toolbar and Session menu; reconnect hands the selected
-  folder/scope to the replacement session. Closing/stoping releases the scope; app restart requires
+- The app exposes a Folder menu in the VDI toolbar and Session menu; the Proxmox VM list has a
+  one-button preparation sheet (see §7d) that enables the Proxmox side and shows guest commands
+  for the detected OS. Reconnect hands the selected folder/scope to the replacement session. Closing/stoping releases the scope; app restart requires
   choosing the folder again. Folder sharing is a live mount, not a sync/mirror and not file transfer;
   `FILE_XFER` destination notes are unchanged.
 

@@ -67,12 +67,12 @@ public struct ProxmoxPreparationPreview: Sendable, Hashable {
     /// True when no write and no power action are needed.
     public var isAlreadyConfigured: Bool { plan.isAlreadyConfigured }
 
-    /// What happens after the configuration write: running VMs are rebooted (graceful),
-    /// paused VMs are resumed and stopped VMs are started.
+    /// What happens after the configuration write: running and paused VMs get a full
+    /// stop/start cycle (pending hardware changes are only guaranteed to apply after QEMU
+    /// restarts), stopped VMs are started.
     public var powerAction: ProxmoxPowerAction {
         switch vm.status {
-        case "running": .reboot
-        case "paused", "suspended": .resume
+        case "running", "paused", "suspended": .reboot
         default: .start
         }
     }
@@ -104,8 +104,7 @@ public struct ProxmoxPreparationPreview: Sendable, Hashable {
     /// Title of the primary button; only meaningful when there are changes.
     public var applyButtonTitle: String {
         switch powerAction {
-        case .reboot: "Apply & Reboot"
-        case .resume: "Apply & Resume"
+        case .reboot: "Apply & Restart"
         default: "Apply & Start"
         }
     }
@@ -115,9 +114,9 @@ public struct ProxmoxPreparationPreview: Sendable, Hashable {
     public var confirmationMessage: String {
         switch powerAction {
         case .reboot:
-            "“\(vm.name)” will restart to apply the new settings. Save any unsaved work in the guest first: a reboot can lose it."
-        case .resume:
-            "“\(vm.name)” is paused and will be resumed. The new hardware settings take effect the next time the guest restarts, so plan a reboot in the guest or in Proxmox to start using folder sharing."
+            vm.status == "running"
+                ? "“\(vm.name)” will be shut down and started again so QEMU reloads the new display and SPICE settings. Save any unsaved work in the guest first."
+                : "“\(vm.name)” is paused. It will be stopped and started again (the paused state is lost) so the new settings apply."
         default:
             "“\(vm.name)” is stopped and will be started."
         }
@@ -171,8 +170,7 @@ public struct ProxmoxPreparationResult: Sendable, Hashable {
         }
         let settings = changedSettings.map(\.setting.displayName).joined(separator: ", ")
         switch powerAction {
-        case .reboot: return "Applied \(settings) and rebooted “\(vm.name)”."
-        case .resume: return "Applied \(settings) and resumed “\(vm.name)”."
+        case .reboot: return "Applied \(settings) and restarted “\(vm.name)” (full stop/start)."
         default: return "Applied \(settings) and started “\(vm.name)”."
         }
     }

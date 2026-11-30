@@ -64,8 +64,8 @@ struct ProxmoxPrepareModelTests {
         #expect(model.phase == .ready)
         #expect(model.canApply)
         #expect(model.showsRebootWarning)
-        #expect(model.applyButtonTitle == "Apply & Reboot")
-        #expect(model.confirmationMessage?.contains("will restart") == true)
+        #expect(model.applyButtonTitle == "Apply & Restart")
+        #expect(model.confirmationMessage?.contains("shut down and started") == true)
         #expect(model.changes.count == 3)
         #expect(model.instructions?.family == .debian)
         #expect(counter.applies == 0)
@@ -90,7 +90,7 @@ struct ProxmoxPrepareModelTests {
         #expect(model.confirmationMessage?.contains("started") == true)
     }
 
-    @Test func pausedVMIsResumedAndExplainsThePendingRestart() async {
+    @Test func pausedVMIsRestartedAndWarnsThatPausedStateIsLost() async {
         let preview = makePreview(status: "paused", osInfo: ubuntuInfo)
         let model = ProxmoxPrepareModel(
             vm: preview.vm,
@@ -100,9 +100,9 @@ struct ProxmoxPrepareModelTests {
         await model.loadIfNeeded()
 
         #expect(model.canApply)
-        #expect(model.applyButtonTitle == "Apply & Resume")
-        #expect(model.confirmationMessage?.contains("resumed") == true)
-        #expect(model.confirmationMessage?.contains("restarts") == true)
+        #expect(model.applyButtonTitle == "Apply & Restart")
+        #expect(model.confirmationMessage?.contains("paused") == true)
+        #expect(model.confirmationMessage?.contains("stopped and started") == true)
     }
 
     @Test func alreadyConfiguredVMOffersNoWriteAndNeverApplies() async {

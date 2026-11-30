@@ -158,9 +158,9 @@ final class ProxmoxStore {
         return ProxmoxPreparationPreview(vm: current, config: config, osInfo: osInfo)
     }
 
-    /// The one-button preparation: writes the plan's configuration values, then restarts the
-    /// VM (running), starts it (stopped) or resumes it (paused), and finally detects the guest
-    /// OS for the manual guest-side steps.
+    /// The one-button preparation: writes the plan's configuration values, then does a full
+    /// stop/start for running or paused VMs (starting a stopped VM), and finally detects the
+    /// guest OS for the manual guest-side steps.
     ///
     /// The caller is responsible for showing the confirmation first; this method never asks.
     /// A failed configuration write is reported before any power action is taken.
@@ -189,17 +189,19 @@ final class ProxmoxStore {
         var powerAction: ProxmoxPowerAction
         var notes: [String] = []
         switch current.status {
-        case "running":
+        case "running", "paused", "suspended":
+            // A guest reboot may keep the same QEMU process, so pending vga/agent/spice
+            // changes would not apply. A full stop/start is the only guaranteed way.
             powerAction = .reboot
-            let before = try? await client.statusDetail(node: vm.node, vmid: vm.vmid)
-            try await client.perform(.reboot, node: vm.node, vmid: vm.vmid)
-            try await waitAfterRestart(client, node: vm.node, vmid: vm.vmid,
-                                       previousUptime: before?.uptime)
-        case "paused", "suspended":
-            powerAction = .resume
-            try await client.perform(.resume, node: vm.node, vmid: vm.vmid)
+            if current.status == "paused" || current.status == "suspended" {
+                try await client.perform(.stop, node: vm.node, vmid: vm.vmid)
+            } else {
+                try await client.perform(.shutdown, node: vm.node, vmid: vm.vmid)
+            }
+            try await waitForStoppedState(client, node: vm.node, vmid: vm.vmid)
+            try await client.perform(.start, node: vm.node, vmid: vm.vmid)
             try await waitForRunningState(client, node: vm.node, vmid: vm.vmid)
-            notes.append(String(localized: "The paused VM was resumed. The new display and folder-sharing settings take effect the next time the guest restarts, so reboot it in Proxmox when convenient."))
+            notes.append(String(localized: "The VM was shut down and started again so QEMU loaded the new display and SPICE configuration. Save unsaved guest work before applying changes."))
         default:
             powerAction = .start
             try await client.perform(.start, node: vm.node, vmid: vm.vmid)
@@ -230,29 +232,16 @@ final class ProxmoxStore {
         }
     }
 
-    /// Waits after a graceful reboot. Accepted evidence, in order: a non-`running` state while
-    /// the guest restarts, or a smaller `uptime` than before. Some guest-internal reboots keep
-    /// QEMU (and its uptime) running; after 30 s of a continuously running VM the restart is
-    /// treated as done instead of blocking the sheet indefinitely.
-    private func waitAfterRestart(_ client: ProxmoxClient, node: String, vmid: Int,
-                                  previousUptime: Int?) async throws {
-        var sawNotRunning = false
-        for attempt in 0..<120 {
-            if let detail = try? await client.statusDetail(node: node, vmid: vmid) {
-                if detail.status != "running" {
-                    sawNotRunning = true
-                } else if sawNotRunning {
-                    return
-                } else if let previousUptime, let uptime = detail.uptime, uptime < previousUptime {
-                    return
-                } else if attempt >= 30 {
-                    return
-                }
-            }
+    /// Waits for QEMU to stop after shutdown (or hard stop for a paused VM). A stopped VM
+    /// can then be started with the new configuration guaranteed to be active.
+    private func waitForStoppedState(_ client: ProxmoxClient, node: String, vmid: Int)
+        async throws {
+        for _ in 0..<120 {
+            if try await client.status(node: node, vmid: vmid) != "running" { return }
             try? await Task.sleep(for: .seconds(1))
         }
         throw ProxmoxPreparationError.didNotReachRunningState(
-            reason: String(localized: "It didn’t report a running state within two minutes."))
+            reason: String(localized: "The VM didn’t shut down within two minutes. It is still running; the new settings are written but not active yet."))
     }
 
     private func waitForRunningState(_ client: ProxmoxClient, node: String, vmid: Int)

@@ -23,6 +23,10 @@ Metal, and the app runs fully sandboxed.
 - **Virtual Machines** window (⌘0): browse the VMs of your Proxmox servers and connect,
   start, shut down, reboot, pause or stop them, without downloading a file.
 - **Power menu** in every Proxmox session window.
+- **Prepare a VM for folder sharing** with one button in Virtual Machines: the app writes
+  the Proxmox configuration (Spice Enhancements folder sharing, QXL/SPICE display, guest
+  agent), performs a full stop/start so QEMU reloads it, and then shows the exact guest
+  commands for the detected OS.
 - **Download helper**: optionally watch a chosen browser download folder and open new
   `.vv` files automatically while the app runs.
 - **Automatic reconnect** after network drops or sleep, in the same window — shared
@@ -136,8 +140,8 @@ The protocol library builds and tests on its own: `cd Packages/SpiceKit && swift
 warnings and code-signature problems, and writes a compressed DMG plus its SHA-256:
 
 ```bash
-scripts/make-dmg.sh --version 0.5.0
-# build/MacOS-Spice-Client-0.5.0.dmg (+ .sha256)
+scripts/make-dmg.sh --version 0.6.0
+# build/MacOS-Spice-Client-0.6.0.dmg (+ .sha256)
 ```
 
 Use `--archs arm64` for a quicker local build, or `--app path/to/App.app` to package an app that
@@ -185,7 +189,14 @@ sync or mirror: changes are visible immediately while the session is connected, 
 folder permission is released when sharing stops or the session closes. App restart
 requires choosing the folder again.
 
-Proxmox prerequisites:
+**One-button preparation:** in **Virtual Machines**, press the wrench button next to a VM.
+The sheet shows the current display/agent/folder-sharing state, the exact changes, and then
+applies them and restarts the VM. A running VM is **shut down and started again** (not just a
+guest reboot) so the new QEMU display/agent/SPICE configuration is guaranteed to be active.
+The API token needs `VM.Audit`, `VM.Config.Options`, `VM.Config.HWType`, `VM.PowerMgmt` and
+`VM.GuestAgent.Audit` on the VM; a 403 is shown before anything is changed.
+
+Manual Proxmox prerequisites if you prefer the web UI:
 
 1. VM **Options → Spice Enhancements → Folder Sharing**. The equivalent command is
    `qm set <vmid> -spice_enhancements foldersharing=1` (admin permission required).
@@ -193,6 +204,41 @@ Proxmox prerequisites:
    WebClient/virtio-win support is not claimed by this client yet).
 3. Connect with SPICE. In the VDI toolbar choose **Folder → Share Folder…**, pick a
    directory and optionally enable **Allow Guest to Write**.
+
+**Guest commands** (the app detects the distribution through the QEMU guest agent and shows
+a copyable list; if the agent is unavailable it shows generic alternatives):
+
+Debian / Kali / Ubuntu:
+
+```bash
+sudo apt update
+sudo apt install -y spice-webdavd
+sudo systemctl enable --now spice-webdavd
+```
+
+RHEL / CentOS / Fedora / Rocky / Alma:
+
+```bash
+sudo dnf install -y spice-webdavd
+sudo systemctl enable --now spice-webdavd
+```
+
+SUSE: `sudo zypper install -y spice-webdavd` · Arch: `sudo pacman -S --needed spice-webdavd`
+
+Then mount `dav://localhost:9843` in the guest file manager (gvfs), or use davfs2:
+
+```bash
+sudo apt install davfs2
+sudo mount -t davfs http://localhost:9843 /mnt/share
+```
+
+Windows Server: enable the WebClient service and map
+`\\localhost@9843\DavWWWRoot`; this client does not implement WebDAV `LOCK`/`UNLOCK`,
+so Windows write support is **not claimed** and read-only mounting is unverified.
+
+If the QEMU guest agent is missing, install/start it first (`qemu-guest-agent` on Linux,
+virtio-win guest tools on Windows); without it the app cannot detect the distribution and
+will show the generic commands.
 
 Linux guest (gvfs): open `dav://localhost:9843` in the file manager, or mount with davfs2.
 The guest sees a normal WebDAV folder; reads work in read-only mode. Writes are refused
