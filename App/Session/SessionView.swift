@@ -111,7 +111,8 @@ struct SessionView: View {
                 if controller.usb.isAllowed {
                     USBToolbarItems(usb: controller.usb, connected: controller.phase == .connected)
                 }
-                FileTransferToolbarItem(files: controller.files, connected: controller.phase == .connected)
+                FileTransferToolbarItem(files: controller.files, folder: controller.folderShare,
+                                        connected: controller.phase == .connected)
                 FolderShareToolbarItem(folder: controller.folderShare,
                                        connected: controller.phase == .connected)
                 ClipboardToolbarItem(controller: controller, connected: controller.phase == .connected)
@@ -435,34 +436,70 @@ struct MicrophoneToolbarItem: View {
     }
 }
 
-/// "Send Files…" button; shows progress while files are copied into the guest.
+/// "Send Files…" / "Folder Sharing" menu. Keeping WebDAV in the same menu as file
+/// transfer makes the second, bidirectional path discoverable instead of hiding it behind
+/// a separate toolbar item whose menu cannot even open when the VM is not configured.
 struct FileTransferToolbarItem: View {
     @Bindable var files: FileTransferController
+    @Bindable var folder: FolderShareController
     let connected: Bool
 
+    private var folderState: FolderShareMenuState {
+        FolderShareMenuState(connected: connected, state: folder.state,
+                             channelAvailable: folder.channelAvailable,
+                             hasFolder: folder.selectedFolder != nil,
+                             folderName: folder.folderName,
+                             allowGuestWrite: folder.allowGuestWrite,
+                             clientCount: folder.clientCount)
+    }
+
     var body: some View {
-        if let name = files.currentName {
-            Menu {
+        Menu {
+            if let name = files.currentName {
                 Text("Copying “\(name)” (\(Int(files.fraction * 100)) %)")
                 if files.queued > 0 { Text("\(files.queued) more waiting") }
                 Text(files.destinationNote)
                 Button("Cancel") { files.cancel() }
-            } label: {
+            } else {
+                Button("Send Files…") { files.chooseAndSend() }
+                    .disabled(!connected)
+                Text(files.destinationNote)
+            }
+            Divider()
+            Text("Folder Sharing (WebDAV)")
+            if folderState.channelAvailable {
+                Button(folder.selectedFolder == nil ? "Share Folder…" : "Change Folder…") {
+                    Task { await folder.chooseFolder() }
+                }
+                .disabled(!folderState.canChooseFolder)
+                if let name = folder.folderName {
+                    Text("Shared: \(name)")
+                }
+                if folder.selectedFolder != nil {
+                    Button("Stop Sharing") { Task { await folder.stopSharing() } }
+                        .disabled(!folderState.canStopSharing)
+                    Toggle("Allow Guest to Write", isOn: Binding(
+                        get: { folder.allowGuestWrite },
+                        set: { enabled in Task { await folder.setAllowGuestWrite(enabled) } }))
+                        .disabled(!folderState.canToggleGuestWrite)
+                }
+                Text("The guest mounts dav://localhost:9843. Read-only by default.")
+            } else {
+                Text(folderState.availabilityNote ?? "Folder sharing is unavailable for this VM.")
+                Button("Prepare in Virtual Machines…") { MainWindowController.shared.showProxmox() }
+            }
+        } label: {
+            if files.currentName != nil {
                 Label {
                     Text("Copying…")
                 } icon: {
                     ProgressView(value: files.fraction).progressViewStyle(.circular).controlSize(.small)
                 }
+            } else {
+                Label("Files & Folders…", systemImage: "doc.badge.arrow.up")
             }
-            .help(Text("Copying files into the virtual machine. \(files.destinationNote)"))
-        } else {
-            Button {
-                files.chooseAndSend()
-            } label: {
-                Label("Send Files…", systemImage: "doc.badge.arrow.up")
-            }
-            .help(Text("Copy files into the virtual machine (or drag them onto its screen). Needs spice-vdagent. \(files.destinationNote)"))
-            .disabled(!connected)
         }
+        .help(Text("Send files into the VM or share a Mac folder over WebDAV. \(files.destinationNote)"))
+        .disabled(!connected && files.currentName == nil)
     }
 }

@@ -125,10 +125,10 @@ public struct ProxmoxPreparationPreview: Sendable, Hashable {
     /// The permissions the token needs for the whole flow. Shown before applying so a 403 is
     /// expected and actionable rather than surprising.
     public static let requiredPermissionsNote =
-        "This needs an API token with VM.Config.Options (Spice Enhancements, guest agent), "
-        + "VM.Config.HWType (display), VM.PowerMgmt (start, reboot, resume) and "
-        + "VM.GuestAgent.Audit (guest OS detection) on this VM. The token needs them itself, "
-        + "not only its user."
+        "This needs an API token with VM.Config.Options (Spice Enhancements), "
+        + "VM.Config.HWType (display), VM.PowerMgmt (start/stop) and VM.GuestAgent.Audit "
+        + "(optional guest OS detection) on this VM. The token needs them itself, not only "
+        + "its user. The QEMU guest agent is not required for folder sharing."
 
     public var permissionNote: String { Self.requiredPermissionsNote }
 }

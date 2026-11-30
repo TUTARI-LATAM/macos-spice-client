@@ -55,10 +55,11 @@ Metal, and the app runs fully sandboxed.
   toolbar, or the notice itself. Plain ⌘C/⌘V/⌘X are sent as the guest's Ctrl chords by
   default, so ⌘V pastes in Windows/Linux guests (Cmd+V only in a macOS guest); the mapping
   can be disabled in Settings.
-- **Files**: drag files onto the VM's screen to copy them into it. The SPICE file-transfer
-  protocol has no destination path: the guest agent saves into its own configured folder
-  (Windows: the user's Desktop; Linux: configured Desktop/Downloads). For a live shared
-  folder in both directions, use **Folder Sharing (WebDAV)** below.
+- **Files & Folders**: the session toolbar’s **Files & Folders…** menu has both **Send
+  Files…** and the WebDAV **Share Folder…** controls, so folder sharing is discoverable
+  next to file transfer. Drag files onto the VM to copy them into it. The SPICE
+  file-transfer protocol has no destination path: the guest agent saves into its own
+  configured folder (Windows: the user's Desktop; Linux: configured Desktop/Downloads).
 - **Folder sharing (WebDAV)**: share a folder you choose with the guest as a mounted
   WebDAV drive, with no listening socket and no extra entitlement. Read-only by default;
   an explicit per-session **Allow Guest to Write** toggle permits the guest to create,
@@ -140,8 +141,8 @@ The protocol library builds and tests on its own: `cd Packages/SpiceKit && swift
 warnings and code-signature problems, and writes a compressed DMG plus its SHA-256:
 
 ```bash
-scripts/make-dmg.sh --version 0.6.0
-# build/MacOS-Spice-Client-0.6.0.dmg (+ .sha256)
+scripts/make-dmg.sh --version 0.6.1
+# build/MacOS-Spice-Client-0.6.1.dmg (+ .sha256)
 ```
 
 Use `--archs arm64` for a quicker local build, or `--app path/to/App.app` to package an app that
@@ -190,11 +191,14 @@ folder permission is released when sharing stops or the session closes. App rest
 requires choosing the folder again.
 
 **One-button preparation:** in **Virtual Machines**, press the wrench button next to a VM.
-The sheet shows the current display/agent/folder-sharing state, the exact changes, and then
-applies them and restarts the VM. A running VM is **shut down and started again** (not just a
-guest reboot) so the new QEMU display/agent/SPICE configuration is guaranteed to be active.
-The API token needs `VM.Audit`, `VM.Config.Options`, `VM.Config.HWType`, `VM.PowerMgmt` and
-`VM.GuestAgent.Audit` on the VM; a 403 is shown before anything is changed.
+The sheet shows the current display/QEMU-agent/folder-sharing state, the exact changes, and
+then applies them and restarts the VM. A running VM is **shut down and started again** (not
+just a guest reboot) so the new QEMU display/SPICE configuration is guaranteed to be active.
+The preparation changes **only** display and folder sharing; the **QEMU guest agent is
+optional** and is not modified. Clipboard and Send Files need `spice-vdagent`; folder
+sharing needs `spice-webdavd`. The API token needs `VM.Audit`, `VM.Config.Options`,
+`VM.Config.HWType` and `VM.PowerMgmt`; `VM.GuestAgent.Audit` is only for optional guest-OS
+detection. A 403 is shown before anything is changed.
 
 Manual Proxmox prerequisites if you prefer the web UI:
 
@@ -236,9 +240,9 @@ Windows Server: enable the WebClient service and map
 `\\localhost@9843\DavWWWRoot`; this client does not implement WebDAV `LOCK`/`UNLOCK`,
 so Windows write support is **not claimed** and read-only mounting is unverified.
 
-If the QEMU guest agent is missing, install/start it first (`qemu-guest-agent` on Linux,
-virtio-win guest tools on Windows); without it the app cannot detect the distribution and
-will show the generic commands.
+If the QEMU guest agent is missing, the app cannot detect the distribution and shows the
+generic commands. Installing `qemu-guest-agent` is optional; it is not needed for clipboard
+(`spice-vdagent`), Send Files (`spice-vdagent`) or folder sharing (`spice-webdavd`).
 
 Linux guest (gvfs): open `dav://localhost:9843` in the file manager, or mount with davfs2.
 The guest sees a normal WebDAV folder; reads work in read-only mode. Writes are refused

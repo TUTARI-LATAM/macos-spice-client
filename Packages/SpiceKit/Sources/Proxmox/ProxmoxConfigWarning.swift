@@ -43,9 +43,11 @@ public enum ProxmoxConfigWarning: Sendable, Hashable, Identifiable {
     public var message: String {
         switch self {
         case .guestAgentDisabled:
-            "The VM's QEMU guest agent is disabled (agent: 0). Clipboard sharing, sending files and "
-                + "automatic guest resizing need it. Enable the QEMU Guest Agent in the VM's Options "
-                + "and install spice-vdagent in the guest."
+            "The VM's QEMU guest agent is disabled (agent: 0). This is optional and separate from "
+                + "SPICE clipboard/file sharing, which need spice-vdagent, and folder sharing, which "
+                + "needs spice-webdavd. Enable the QEMU Guest Agent only if you want the app to detect "
+                + "the guest OS or coordinate guest operations; it is not required for clipboard, "
+                + "file transfer, resize or folder sharing."
         case .folderSharingDisabled:
             "The VM's Spice Enhancements are configured but folder sharing is off, so the guest "
                 + "cannot mount a shared Mac folder. Enable Spice Enhancements → Folder Sharing "

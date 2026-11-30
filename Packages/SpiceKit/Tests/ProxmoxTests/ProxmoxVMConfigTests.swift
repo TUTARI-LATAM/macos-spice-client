@@ -155,8 +155,9 @@ struct ProxmoxVMConfigTests {
         #expect(warnings.contains(.discImageMayNotMatchGuestOS(guestOS: .windows, fileName: "debian-12.5.0-amd64-netinst.iso")))
         #expect(warnings.count == 4)
         let agent = try #require(warnings.first { $0.id == "agent" })
-        #expect(agent.message.contains("Clipboard"))
-        #expect(agent.message.contains("file"))
+        #expect(agent.message.contains("optional"))
+        #expect(agent.message.contains("spice-vdagent"))
+        #expect(agent.message.contains("not required"))
     }
 
     @Test func warningsPointTheOtherWayForLinuxGuestsAndIgnoreUnrelatedNames() throws {

@@ -155,6 +155,9 @@ struct ProxmoxPrepareView: View {
                 }
             } else {
                 statusSection
+                Text("The QEMU guest agent is optional and is not changed by this preparation. It is only used to detect the guest OS; clipboard and Send Files need spice-vdagent, and folder sharing needs spice-webdavd.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if model.isApplying {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -180,7 +183,7 @@ struct ProxmoxPrepareView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Already configured").font(.callout.weight(.semibold))
-                Text("This VM already has Spice Enhancements → Folder Sharing, a SPICE display and the guest agent enabled. Nothing will be changed or rebooted.")
+                Text("This VM already has Spice Enhancements → Folder Sharing and a SPICE display. Nothing will be changed or rebooted.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

@@ -59,24 +59,21 @@ struct ProxmoxVMConfigurationPlanTests {
         }
     }
 
-    @Test func disabledGuestAgentIsEnabledPreservingOtherOptions() {
-        #expect(ProxmoxVMConfigurationPlan(config: config(agent: nil)).values["agent"] == "1")
-        #expect(ProxmoxVMConfigurationPlan(config: config(agent: "0")).values["agent"] == "1")
-        #expect(ProxmoxVMConfigurationPlan(config: config(agent: "0,fstrim_cloned_disks=1"))
-            .values["agent"] == "1,fstrim_cloned_disks=1")
-        #expect(ProxmoxVMConfigurationPlan(config: config(agent: "enabled=0,freeze-fs=1"))
-            .values["agent"] == "enabled=1,freeze-fs=1")
-        #expect(ProxmoxVMConfigurationPlan(config: config(agent: "1,fstrim_cloned_disks=1"))
-            .values["agent"] == nil, "A valid enabled value is never overwritten")
-        #expect(ProxmoxVMConfigurationPlan(config: config(agent: "enabled=1,freeze-fs=0"))
-            .values["agent"] == nil, "`enabled=1` is a valid enabled value")
+    @Test func guestAgentIsNotForcedByFolderSharingPreparation() {
+        for agent in [nil, "0", "0,fstrim_cloned_disks=1", "enabled=0,freeze-fs=1"] {
+            let plan = ProxmoxVMConfigurationPlan(config: config(agent: agent))
+            #expect(plan.values["agent"] == nil,
+                    "QEMU guest agent is optional and must not be required for folder sharing")
+            #expect(!plan.changes.contains { $0.setting == .guestAgent })
+        }
     }
 
-    @Test func planOnlyTouchesTheThreeSupportedKeys() {
+    @Test func planOnlyTouchesTheTwoSupportedKeys() {
         let plan = ProxmoxVMConfigurationPlan(
             config: config(ostype: "win11", agent: "0", vga: "std",
                            spiceEnhancements: "videostreaming=all"))
-        #expect(Set(plan.values.keys) == ["spice_enhancements", "vga", "agent"])
+        #expect(Set(plan.values.keys) == ["spice_enhancements", "vga"])
+        #expect(!plan.values.keys.contains("agent"), "QEMU agent is optional, not required")
         #expect(!plan.values.keys.contains("ostype"))
         #expect(!plan.values.keys.contains("net0"))
         #expect(!plan.values.keys.contains("scsi0"))
@@ -86,8 +83,8 @@ struct ProxmoxVMConfigurationPlanTests {
     @Test func changesAreOrderedAndDescribedForTheSheet() {
         let plan = ProxmoxVMConfigurationPlan(
             config: config(agent: "0", vga: "std", spiceEnhancements: nil))
-        #expect(plan.changes.map(\.setting) == [.folderSharing, .display, .guestAgent])
-        #expect(plan.changes.map(\.key) == ["spice_enhancements", "vga", "agent"])
+        #expect(plan.changes.map(\.setting) == [.folderSharing, .display])
+        #expect(plan.changes.map(\.key) == ["spice_enhancements", "vga"])
         for change in plan.changes {
             #expect(!change.title.isEmpty)
             #expect(!change.detail.isEmpty)

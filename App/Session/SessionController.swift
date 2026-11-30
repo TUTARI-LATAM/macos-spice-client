@@ -567,6 +567,16 @@ final class SessionController: RemoteDisplayViewDelegate {
 
     // MARK: Actions
 
+    /// Revokes and re-offers the clipboard once without changing the session's preference.
+    /// Useful after a guest agent reconnection or a stale offer that left paste unresponsive.
+    func refreshClipboardSharing() async {
+        guard clipboardSharing.isEnabled else { return }
+        clipboardSharing.isEnabled = false
+        try? await Task.sleep(for: .milliseconds(120))
+        guard !Task.isCancelled else { return }
+        clipboardSharing.isEnabled = true
+    }
+
     func sendCtrlAltDelete() {
         // Dropped by the inputs channel before it is up, but keep the toolbar/menu action a
         // real no-op when the session is not connected.

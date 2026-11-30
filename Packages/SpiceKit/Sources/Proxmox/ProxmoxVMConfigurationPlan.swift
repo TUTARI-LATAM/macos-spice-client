@@ -43,7 +43,7 @@ public struct ProxmoxVMConfigChange: Sendable, Hashable, Identifiable {
         case .display:
             "Sets vga to qxl, which is Proxmox's SPICE display option. Without it the session has no SPICE display."
         case .guestAgent:
-            "Sets agent to 1 so clipboard, file sending and guest OS detection can work. The guest also needs the agent installed and running."
+            "The QEMU guest agent is optional and separate from spice-vdagent/spice-webdavd; this preparation does not change it."
         }
     }
 
@@ -57,8 +57,8 @@ public struct ProxmoxVMConfigChange: Sendable, Hashable, Identifiable {
 
 /// Pure, deterministic plan for preparing a Proxmox VM for SPICE folder sharing.
 ///
-/// It only ever proposes three options — `spice_enhancements` (folder sharing), `vga` (SPICE
-/// display) and `agent` — and preserves every comma-separated sub-option already present.
+/// It only ever proposes two options — `spice_enhancements` (folder sharing) and `vga`
+/// (SPICE display) — and preserves every comma-separated sub-option already present.
 /// `ostype`, disks, network, cloud-init, TLS and all other configuration are deliberately
 /// untouched. An empty plan means the VM is already configured; the caller can then skip the
 /// write and the reboot entirely.
@@ -94,15 +94,11 @@ public struct ProxmoxVMConfigurationPlan: Sendable, Hashable {
                 currentValue: config.vga, proposedValue: "qxl"))
         }
 
-        // Guest agent: a valid enabled value is never rewritten; disabled values keep their
-        // other sub-options (fstrim_cloned_disks, freeze-fs, …) where present.
-        if !config.agentEnabled {
-            let proposed = Self.enablingGuestAgent(in: config.agentConfig)
-            values["agent"] = proposed
-            changes.append(ProxmoxVMConfigChange(
-                setting: .guestAgent, key: "agent",
-                currentValue: config.agentConfig, proposedValue: proposed))
-        }
+        // The QEMU guest agent is deliberately not part of this plan: SPICE clipboard and
+        // file transfer use spice-vdagent, not the QEMU guest agent, and folder sharing uses
+        // spice-webdavd. Enabling the QEMU agent is a separate, optional VM setting used only
+        // for guest-OS detection/resize coordination; forcing it here made the app look like
+        // it required qemu-ga for features that do not need it.
 
         self.values = values
         self.changes = changes

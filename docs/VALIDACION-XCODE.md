@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `main` tras la iteración 0.6.0 (About/versión, preparación de VM Proxmox y comandos por OS).
+**Commit:** `main` tras la iteración 0.6.1 (aclaraciones QEMU/clipboard, WebDAV en Files, 0.6.1).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -143,7 +143,26 @@ Resultado final:
 - **Validación live pendiente**: ejecutar el botón contra una VM real y comprobar que el
   stop/start deja `vga: qxl`, `agent: 1` y `spice_enhancements` activos antes de montar.
 
-## 7. Mejoras de resize, clipboard y salida por Right Command
+## 7. Iteración 0.6.1: clipboard/QEMU y WebDAV visible
+
+- **Código de clipboard sin cambios frente a 0.5.0** (comparado `a2caefd..HEAD`): las clases
+  `ClipboardController`, `ClipboardSharingPreference`, `AppSettings` y los canales SPICE no
+  cambiaron. El menú Clipboard ahora muestra diagnóstico (sesión, agente SPICE, capacidad,
+  sharing) y **Refresh Clipboard Sharing**; también recuerda que usa `spice-vdagent`, no el
+  QEMU guest agent.
+- **QEMU guest agent ya no se fuerza**: la preparación de una VM solo cambia
+  `spice_enhancements` y `vga`; el agente QEMU queda opcional y no se modifica. El aviso de
+  Proxmox y Help explican que clipboard/Send Files usan `spice-vdagent` y folder sharing
+  usa `spice-webdavd`.
+- **WebDAV visible desde archivos**: el menú **Files & Folders…** de la toolbar incluye
+  `Send Files…`, `Share Folder…`, estado/cambio de carpeta, Stop, Allow Guest to Write y,
+  si el canal no está disponible, explicación + acceso a Virtual Machines.
+- **Versión**: About muestra 0.6.1; el DMG solo se empaqueta si el Info.plist coincide.
+- **Validación live pendiente**: confirmar que el diagnóstico Clipboard ve
+  `spice-vdagent` conectado en Kali; si no, `sudo apt install spice-vdagent` y
+  `systemctl status spice-vdagentd`.
+
+## 8. Mejoras de resize, clipboard y salida por Right Command
 
 ### Resize automático
 
@@ -197,7 +216,7 @@ QA-03 está en [docs/review/qa-03.md](review/qa-03.md).
 
 ---
 
-## 8. Ejecución manual
+## 9. Ejecución manual
 
 - La app Debug y Release arrancan sin crash.
 - Ventana principal: 1000×752, identificador `connectionsWindow`.
@@ -209,27 +228,27 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ---
 
-## 9. DMG
+## 10. DMG
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.6.0 --skip-tests --output build/dmg-0.6.0
+  scripts/make-dmg.sh --version 0.6.1 --skip-tests --output build/dmg-0.6.1
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.6.0.dmg
-SHA-256: 1584e8d5682fcb147071618973348b9231c0731e6d1ed94a7827019c13b04f7f
+MacOS-Spice-Client-0.6.1.dmg
+SHA-256: f2ce19e342c0563e0563a872018114f40c21101aa1001b4c649abc864dad4216
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-0.6.0
-shasum -a 256 -c MacOS-Spice-Client-0.6.0.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.6.0.dmg            # OK
+cd build/dmg-0.6.1
+shasum -a 256 -c MacOS-Spice-Client-0.6.1.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.6.1.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -237,7 +256,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 10. Pendiente
+## 11. Pendiente
 
 - Probar contra un Proxmox real: abrir el `.vv` generado por la UI/API y confirmar el fix de CA,
   TLS, audio, USB/ISO y multi-monitor.
@@ -247,7 +266,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 11. Comandos útiles
+## 12. Comandos útiles
 
 ```bash
 # Build Debug
@@ -264,5 +283,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.6.0
+  scripts/make-dmg.sh --version 0.6.1
 ```

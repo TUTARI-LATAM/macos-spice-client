@@ -179,7 +179,7 @@ public struct GuestFolderSharingInstructions: Sendable, Hashable {
             ]
             if requiresGuestAgent {
                 commands.insert(Command(text: "Get-Service QEMU-GA", note: "The guest agent service is usually named QEMU-GA on Windows."), at: 0)
-                notes.append("The QEMU guest agent did not answer, so Windows was identified only from the VM's Proxmox ostype. Install the virtio-win guest tools manually: run virtio-win-guest-tools.exe from the virtio-win ISO, or qemu-ga-x86_64.msi on a 64-bit guest, then reboot. The agent is also needed for clipboard, file sending and OS detection.")
+                notes.append("The QEMU guest agent did not answer, so Windows was identified only from the VM's Proxmox ostype. Install the virtio-win guest tools manually: run virtio-win-guest-tools.exe from the virtio-win ISO, or qemu-ga-x86_64.msi on a 64-bit guest, then reboot. The QEMU agent is only used for OS detection and Proxmox guest operations; clipboard and file sending use spice-vdagent, not the QEMU agent.")
             }
             return Content(commands: commands, manualOnlyNotes: notes)
 

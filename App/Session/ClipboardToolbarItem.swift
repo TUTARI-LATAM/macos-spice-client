@@ -80,10 +80,23 @@ struct ClipboardToolbarItem: View {
             ))
             .disabled(!state.canToggleSharing)
             Divider()
+            Text("Clipboard diagnostics")
+            Text("Session: \(connected ? "connected" : "not connected")")
+            Text("SPICE guest agent: \(controller.agentConnected ? "connected" : "not connected")")
+            Text("Clipboard support: \(state.available ? "available" : "not offered")")
+            Text("Sharing: \(controller.clipboardSharing.isEnabled ? "on" : "off")")
+            Text("Clipboard uses spice-vdagent in the guest, not the Proxmox QEMU guest agent.")
+            if state.isActive {
+                Button("Refresh Clipboard Sharing") {
+                    Task { await controller.refreshClipboardSharing() }
+                }
+                Text("If paste still fails, reconnect the VDI session.")
+            }
+            Divider()
             Text(ClipboardToolbarState.pasteHint)
             Text("Applies to this session only; the General settings switch provides the default.")
-            if state.isActive {
-                Text("Shared while this session window is active.")
+            Button("Clipboard Help") {
+                MainWindowController.shared.showHelp(topicID: "sharing")
             }
         } label: {
             Label("Clipboard", systemImage: state.symbol)

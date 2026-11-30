@@ -66,7 +66,7 @@ struct ProxmoxPrepareModelTests {
         #expect(model.showsRebootWarning)
         #expect(model.applyButtonTitle == "Apply & Restart")
         #expect(model.confirmationMessage?.contains("shut down and started") == true)
-        #expect(model.changes.count == 3)
+        #expect(model.changes.count == 2)
         #expect(model.instructions?.family == .debian)
         #expect(counter.applies == 0)
 
@@ -237,7 +237,7 @@ struct ProxmoxPrepareHelpTests {
         let section = try #require(sharing.sections.first { $0.title == "Folder sharing" })
         let text = section.text.lowercased()
         #expect(text.contains("prepare"))
-        #expect(text.contains("reboot"))
+        #expect(text.contains("stop/start") || text.contains("restart"))
         #expect(section.text.contains("spice-webdavd"))
         #expect(text.contains("guest agent"))
         #expect(text.contains("windows"))
