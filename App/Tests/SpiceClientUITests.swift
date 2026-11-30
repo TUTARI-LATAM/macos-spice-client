@@ -55,10 +55,6 @@ final class SpiceClientUITests: XCTestCase {
         XCTAssertFalse(app.menuItems["Saved Ravada Portals"].exists)
         app.typeKey(.escape, modifierFlags: [])
 
-        let screenshot = XCTAttachment(screenshot: app.windows["connectionsWindow"].screenshot())
-        screenshot.name = "Connections with Proxmox and Open File only"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
     }
 
     @MainActor
@@ -82,10 +78,6 @@ final class SpiceClientUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Downloads"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["Ravada"].firstMatch.exists)
         XCTAssertEqual(app.windows.count, 1)
-        let screenshot = XCTAttachment(screenshot: app.windows["connectionsWindow"].screenshot())
-        screenshot.name = "Settings without the Ravada tab"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
 
         app.buttons["showConnectionsHome"].click()
         XCTAssertTrue(app.buttons["Open Connection File…"].waitForExistence(timeout: 10))
@@ -117,10 +109,6 @@ final class SpiceClientUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Device limits"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.windows.count, 1)
 
-        let screenshot = XCTAttachment(screenshot: app.windows["connectionsWindow"].screenshot())
-        screenshot.name = "Offline Help without Ravada topics"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
     }
 
     @MainActor
@@ -134,9 +122,5 @@ final class SpiceClientUITests: XCTestCase {
         let session = app.windows["second"]
         XCTAssertTrue(session.waitForExistence(timeout: 20))
         XCTAssertTrue(app.descendants(matching: .any)["showConnectionsFromVDI"].firstMatch.exists)
-        let screenshot = XCTAttachment(screenshot: session.screenshot())
-        screenshot.name = "Session opened from a .vv file"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
     }
 }
