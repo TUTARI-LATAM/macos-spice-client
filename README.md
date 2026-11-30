@@ -53,10 +53,13 @@ Metal, and the app runs fully sandboxed.
   can be disabled in Settings.
 - **Files**: drag files onto the VM's screen to copy them into it. The SPICE file-transfer
   protocol has no destination path: the guest agent saves into its own configured folder
-  (Windows: the user's Desktop; Linux: configured Desktop/Downloads). SPICE has no
-  guest-to-host file transfer; use USB redirection or a disc image for that direction.
-  Folder sharing (WebDAV) is not implemented yet — see the
-  [comparison](docs/COMPARACION-SPICE.md) (section 6).
+  (Windows: the user's Desktop; Linux: configured Desktop/Downloads). For a live shared
+  folder in both directions, use **Folder Sharing (WebDAV)** below.
+- **Folder sharing (WebDAV)**: share a folder you choose with the guest as a mounted
+  WebDAV drive, with no listening socket and no extra entitlement. Read-only by default;
+  an explicit per-session **Allow Guest to Write** toggle permits the guest to create,
+  overwrite and delete files in that folder. Requires Proxmox **Spice Enhancements →
+  Folder Sharing** and the guest `spice-webdavd` package.
 - **Sound**: guest audio plays on the Mac with low latency; the microphone can be switched
   on per session (it is always off until you allow it).
 - **USB devices**: redirect devices plugged into the Mac to the VM.
@@ -72,6 +75,9 @@ Metal, and the app runs fully sandboxed.
 - Proxmox API tokens are stored in the Keychain.
 - App Sandbox and Hardened Runtime; clipboard sharing is on by default with a prominent
   notice and one-click off switch; USB, smartcard and microphone sharing stay opt-in.
+- Folder sharing is session-only, read-only by default and served in-process without a
+  listening TCP port. The app never follows symlinks out of the chosen folder, bounds
+  traversal/quotas, and releases the security-scoped permission when sharing stops.
 
 ## Installation
 
@@ -172,6 +178,38 @@ The Ravada portal UI is **hidden in this build** behind `AppFeatureFlags.ravadaU
 integration is unfinished. The underlying implementation remains in the repository for later;
 the visible app offers Proxmox, `.vv` files, Help and Settings only.
 
+### Folder sharing (WebDAV)
+
+Folder sharing exposes one Mac folder to the guest as a live WebDAV mount. It is **not** a
+sync or mirror: changes are visible immediately while the session is connected, and the
+folder permission is released when sharing stops or the session closes. App restart
+requires choosing the folder again.
+
+Proxmox prerequisites:
+
+1. VM **Options → Spice Enhancements → Folder Sharing**. The equivalent command is
+   `qm set <vmid> -spice_enhancements foldersharing=1` (admin permission required).
+2. In the guest, install and start `spice-webdavd` (Linux package; on Windows, the
+   WebClient/virtio-win support is not claimed by this client yet).
+3. Connect with SPICE. In the VDI toolbar choose **Folder → Share Folder…**, pick a
+   directory and optionally enable **Allow Guest to Write**.
+
+Linux guest (gvfs): open `dav://localhost:9843` in the file manager, or mount with davfs2.
+The guest sees a normal WebDAV folder; reads work in read-only mode. Writes are refused
+until the write switch is enabled and confirmed. The switch allows the guest to overwrite
+and delete files in the chosen folder, so use a dedicated folder when in doubt.
+
+The VDI toolbar/Session menu shows the current state: *Folder sharing unavailable* (the
+server did not offer the channel), *Waiting for spice-webdavd in the guest*, or *Shared:
+<name>*. A waiting state is normal if the daemon starts after the console; it needs no
+reconnect. If the daemon stops, the folder returns to waiting and the VDI session stays
+connected. `LOCK`/`UNLOCK` are not implemented, so Windows guest write support is not
+claimed; Linux gvfs/davfs2 and read-only mounts are the target.
+
+The engine is bounded (8 guest connections, 64 KiB chunks, quotas and a free-space floor)
+and serves only the selected folder. It is separate from **Send Files** (`FILE_XFER`),
+which still has no guest destination path.
+
 ## Automatically opening browser downloads
 
 Under **Settings › Downloads**, turn on **Open new .vv downloads automatically** and
@@ -186,6 +224,8 @@ the folder again after restarting. No login item or background service is instal
 ## Documentation
 
 - [Comparison with upstream SPICE and feature gaps](docs/COMPARACION-SPICE.md)
+- [WebDAV folder sharing: usage and acceptance](docs/FOLDER_SHARING.md)
+- [WebDAV folder sharing design and security model](docs/review/05-webdav.md)
 - [Proxmox VE integration notes](docs/PROXMOX.md)
 - [Building and releasing DMGs](docs/DMG.md)
 - [Multi-agent plan and protocol roadmap](docs/PLAN-EQUIPO.md)
@@ -202,7 +242,8 @@ the folder again after restarting. No login item or background service is instal
 
 Choose **Help › MacOS Spice Client Help** (⌘?) or **Help** on Connections for the offline,
 searchable guide. It covers Proxmox/.vv files, keyboard and windows, clipboard/file sending,
-audio/devices, disc images and troubleshooting. Ravada help is hidden with the Ravada UI.
+folder sharing, audio/devices, disc images and troubleshooting. Ravada help is hidden with
+the Ravada UI.
 Help reuses the main window.
 
 The client has substantial native SPICE coverage, but full protocol parity is not

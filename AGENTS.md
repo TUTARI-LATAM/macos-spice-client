@@ -344,6 +344,39 @@ Goal: pick an `.iso` on the Mac and have it appear in the guest as a CD/DVD driv
 - `AppIntegrationTests` contains hosted Swift Testing tests for these app workflows;
   `SpiceClientTests` is included in the shared Xcode scheme.
 
+## 7f. WebDAV folder sharing (M9)
+
+- Implemented natively as the SPICE `webdav` port channel (`SPICE_CHANNEL_WEBDAV = 10`), linked at
+  session start when the server lists it; never link generic `.port` channels. `PORT_INIT`/`PORT_EVENT`
+  (201/202) drive state; `SPICEVMC_DATA = 101` carries a mux of `int64 client_id + uint16 size + bytes`
+  frames. The Mac runs an in-process HTTP/1.1 + WebDAV class-1 server **without a listening socket**;
+  no `network.server` entitlement.
+- `WebDAV.WebDAVServerCore` owns one `HTTPConnection` per guest `client_id`, a bounded HTTP parser
+  (8 KiB request line, 16 KiB head, 64 headers, 1 GiB absolute body cap), identity/chunked request
+  bodies, `Expect: 100-continue`, keep-alive and sized responses. Methods: OPTIONS, PROPFIND
+  (Depth 0/1; infinity 403), GET/HEAD with one byte range, PUT (temp + atomic rename), MKCOL,
+  MOVE, COPY, DELETE. LOCK/UNLOCK/PROPPATCH are not implemented; Windows `WebClient` write support
+  is therefore not claimed.
+- A user-selected folder is served through `com.apple.security.files.user-selected.read-write`
+  with a **session-only** security scope; no bookmarks, no background access, no entitlement change.
+  Read-only is the default; the guest may write only after an explicit per-session toggle and
+  confirmation. The filesystem provider canonicalises the root, rejects traversal/NUL/absolute
+  paths, never follows symlinks out of the root, uses `openat`/`O_NOFOLLOW`, writes atomically,
+  bounds entries/depth/name/path, quotas per file/session, enforces a free-space floor and never
+  deletes the root. DELETE removes pre-existing files when guest write is enabled (explicit consent);
+  atomic temp files may remain after a crash as hidden `.name.spice-part-*` entries.
+- Limits: 8 clients, 64 KiB output chunks, 256 KiB per engine batch, 384 KiB/client and 1 MiB/channel
+  backpressure; mux pending 256 KiB; idle 120 s / head deadline 30 s. A missing folder/channel,
+  `spice-webdavd` not running (`waitingForGuest`), guest port close, malformed data or a stalled
+  client never tears down the VDI session.
+- Guest prerequisites: Proxmox VM **Spice Enhancements → Folder Sharing**
+  (`qm set <vmid> -spice_enhancements foldersharing=1`), guest `spice-webdavd`; Linux mounts
+  `dav://localhost:9843` (gvfs) or davfs2. Without the daemon the channel stays in `waitingForGuest`.
+- The app exposes a Folder menu in the VDI toolbar and Session menu; reconnect hands the selected
+  folder/scope to the replacement session. Closing/stoping releases the scope; app restart requires
+  choosing the folder again. Folder sharing is a live mount, not a sync/mirror and not file transfer;
+  `FILE_XFER` destination notes are unchanged.
+
 ## 8. Input & window behaviour
 
 - Capture keyboard in a first-responder `NSView`; map `NSEvent.keyCode` (macOS virtual key) → PC AT set-1 scancode via a static table in `App/Input/Keymap.swift`. Extended keys (arrows, Ins/Del/Home/End/PgUp/PgDn, right Ctrl/Alt, keypad Enter/÷) use the `0xE0` prefix; key-up sets bit `0x80` on the scancode byte. Verify encoding against `spice-gtk` before shipping.
@@ -395,6 +428,7 @@ Goal: pick an `.iso` on the Mac and have it appear in the guest as a CD/DVD driv
 7. **M6 – Agent:** clipboard, dynamic resolution (monitors config), multi-monitor groundwork. *(Done: one window per display channel (≤ 4), display id on pointer events, multi-monitor layout via VD_AGENT_MONITORS_CONFIG, file transfer to the guest (FILE_XFER_START/STATUS/DATA, 32 KiB chunks paced by the agent outbox, names sanitised to a bare file name). C4: per-head shared-texture views and capability-gated complete-set resizing now have local regression coverage; user-reported single/two-monitor functional acceptance passed on the tested deployment; broader platform coverage remains pending.)*
 8. **M7 – Audio:** playback, then record. *(Done: playback/record channels, raw PCM + Opus playback via AudioToolbox (variable frames per packet), jitter buffer ≤ 250 ms, microphone off by default per session and sent only while the guest records (raw PCM; Opus input needs a server built with Opus). Entitlement `device.audio-input` + `NSMicrophoneUsageDescription`.)*
 9. **M8 – Polish:** settings, error UX, reconnect, accessibility labels. (Signing and notarization are out of scope: the maintainer builds and runs the app locally.)
+10. **M9 – WebDAV folder sharing:** SPICE webdav/port channel, in-process HTTP/1.1 + WebDAV class-1 engine, user-selected folder with read-only default and explicit guest-write opt-in. See §7f. Read-only and write paths are implemented and unit-tested; live guest acceptance (Linux gvfs/davfs2, Windows) is still required.
 
 Test environments: Proxmox VE VM with QXL or virtio-gpu + `spice-vdagent`; plain QEMU (`-spice port=5930,disable-ticketing=on` for early dev, ticketing + TLS for M2+). Record captures (sanitized) into `Tests/Fixtures`.
 
