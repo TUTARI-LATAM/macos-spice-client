@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `main` tras la iteración 0.4.0 (ISO duales, avisos Proxmox, defaults de clipboard/Cmd, Ravada oculta).
+**Commit:** `main` tras la iteración 0.5.0 (WebDAV folder sharing + fixes QA).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -63,11 +63,11 @@ swift test --disable-sandbox --scratch-path .build \
   -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 ```
 
-Resultado: **556 tests pasan**, 0 fallos.
+Resultado: **814 tests pasan**, 0 fallos.
 
 ### Tests hosted de la app
 
-El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **272 tests hosted, 35 suites,
+El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **292 tests hosted, 36 suites,
 0 fallos**.
 
 ### UI tests
@@ -83,7 +83,7 @@ Los 8 UI tests pasan después de dos correcciones:
 Resultado final:
 
 ```text
-✔ 272 hosted tests, 35 suites
+✔ 292 hosted tests, 36 suites
 ✔ 4 UI tests, 0 failures
 ** TEST SUCCEEDED **
 ```
@@ -107,7 +107,25 @@ Resultado final:
 - **File transfer**: el protocolo no tiene destination path; vdagent guarda en su carpeta
   configurada. La app lo explica en Help/tooltip y usa el SO de Proxmox para el texto.
 
-## 5. Mejoras de resize, clipboard y salida por Right Command
+## 5. Iteración 0.5.0: WebDAV folder sharing
+
+- Canal SPICE `webdav` (tipo 10) con `PORT_INIT`/`PORT_EVENT` y mux `int64 client_id + uint16 size`.
+- Servidor HTTP/1.1 + WebDAV class 1 **en proceso**, sin socket de escucha ni entitlement nuevo.
+- Carpeta elegida por el usuario; permiso security-scoped **solo por sesión**; read-only por
+  defecto; escritura del guest solo tras toggle + confirmación.
+- Métodos: OPTIONS, PROPFIND (Depth 0/1), GET/HEAD con Range, PUT atómico, MKCOL, MOVE, COPY,
+  DELETE (solo con escritura); sin LOCK/UNLOCK (Windows write no reclamado).
+- Límites: 8 clientes, 64 KiB chunks, 1 GiB body máximo, cuotas por archivo/sesión, piso de
+  espacio libre, timeouts de head/idle, sin seguir symlinks, traversal bloqueado.
+- UI: menú **Folder** en la toolbar y Session menu (Share/Change, Stop, Allow Guest to Write,
+  Reveal in Finder); estado waiting/ready/unavailable. Reconnect conserva carpeta y scope;
+  reinicio de la app requiere elegirla otra vez.
+- QA independiente corrigió 6 bugs medios (COPY/MOVE self/ancestor, bypass de cuota,
+  Transfer-Encoding ambiguo, deadlines sin tráfico, pérdida de carpeta en reconnect, Destination
+  absoluto de gvfs) y agregó regresiones.
+- **Validación live pendiente**: Kali/gvfs y davfs2; Windows WebClient no reclamado.
+
+## 6. Mejoras de resize, clipboard y salida por Right Command
 
 ### Resize automático
 
@@ -152,7 +170,7 @@ Resultado de tests tras los fixes:
 
 ```text
 ✔ 533 paquete
-✔ 272 hosted tests, 35 suites
+✔ 292 hosted tests, 36 suites
 ✔ 4 UI tests
 ** TEST SUCCEEDED **
 ```
@@ -161,7 +179,7 @@ QA-03 está en [docs/review/qa-03.md](review/qa-03.md).
 
 ---
 
-## 6. Ejecución manual
+## 7. Ejecución manual
 
 - La app Debug y Release arrancan sin crash.
 - Ventana principal: 1000×752, identificador `connectionsWindow`.
@@ -173,27 +191,27 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ---
 
-## 7. DMG
+## 8. DMG
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.4.0 --skip-tests --output build/dmg-0.4.0
+  scripts/make-dmg.sh --version 0.5.0 --skip-tests --output build/dmg-0.5.0
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.4.0.dmg
-SHA-256: cace2b48979cd0f1fb65132f721c1ce6121cd84faa7431614a9ad163bce4d744
+MacOS-Spice-Client-0.5.0.dmg
+SHA-256: 60c24bc901477c5c094e22f32e1793b57ad8eb3836c70b33715bbd1b7872e181
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-0.4.0
-shasum -a 256 -c MacOS-Spice-Client-0.4.0.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.4.0.dmg            # OK
+cd build/dmg-0.5.0
+shasum -a 256 -c MacOS-Spice-Client-0.5.0.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.5.0.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -201,7 +219,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 8. Pendiente
+## 9. Pendiente
 
 - Probar contra un Proxmox real: abrir el `.vv` generado por la UI/API y confirmar el fix de CA,
   TLS, audio, USB/ISO y multi-monitor.
@@ -211,7 +229,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 9. Comandos útiles
+## 10. Comandos útiles
 
 ```bash
 # Build Debug
@@ -228,5 +246,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.4.0
+  scripts/make-dmg.sh --version 0.5.0
 ```

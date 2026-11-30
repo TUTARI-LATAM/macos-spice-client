@@ -136,8 +136,8 @@ The protocol library builds and tests on its own: `cd Packages/SpiceKit && swift
 warnings and code-signature problems, and writes a compressed DMG plus its SHA-256:
 
 ```bash
-scripts/make-dmg.sh --version 0.4.0
-# build/MacOS-Spice-Client-0.4.0.dmg (+ .sha256)
+scripts/make-dmg.sh --version 0.5.0
+# build/MacOS-Spice-Client-0.5.0.dmg (+ .sha256)
 ```
 
 Use `--archs arm64` for a quicker local build, or `--app path/to/App.app` to package an app that
