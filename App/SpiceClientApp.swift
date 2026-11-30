@@ -59,6 +59,8 @@ struct SpiceClientApp: App {
                     Button("Turn On") { SessionWindowManager.shared.setClipboardSharingInKeySession(true) }
                     Button("Turn Off") { SessionWindowManager.shared.setClipboardSharingInKeySession(false) }
                 }
+                // Folder sharing mirrors the session toolbar's Folder menu for the key window.
+                FolderShareSessionMenu()
             }
             // The View menu is otherwise empty: offer the session's view commands there too.
             CommandGroup(after: .toolbar) {

@@ -21,6 +21,7 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
     override init() {
         super.init()
         installCaptureReleaseMonitor()
+        installMenuKeyWindowObserver()
     }
 
     var hasSessions: Bool { !windows.isEmpty }
@@ -48,6 +49,20 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
             }
             return released ? nil : event
         }
+    }
+
+    /// Feeds `SessionMenuCenter` so Session-menu commands such as Folder Sharing mirror the
+    /// key session's state and disable themselves while the main window is key.
+    private func installMenuKeyWindowObserver() {
+        NotificationCenter.default.addObserver(self, selector: #selector(sessionWindowDidBecomeKey(_:)),
+                                               name: NSWindow.didBecomeKeyNotification, object: nil)
+    }
+
+    /// Selector-based (the app is single-threaded for windows here): the notification object
+    /// is not Sendable, so a block observer would have to move it across an isolation boundary.
+    @objc private func sessionWindowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        SessionMenuCenter.shared.update(controller(for: window))
     }
 
     /// The session of the key window, for menu commands.
@@ -197,6 +212,7 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        SessionMenuCenter.shared.update(controller)
         controller.start()
         if profile.fullscreen { window.toggleFullScreen(nil) }
         return true
@@ -215,10 +231,14 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
             return
         }
         let window = entry.window
+        // A folder shared in the old session keeps its security scope across the reconnect:
+        // the replacement controller adopts the URL, policy and scope ownership.
+        let folderHandoff = old.folderShare.handOffForReconnect()
         old.stop()
         windows.removeValue(forKey: old.id)
         let controller = SessionController(profile: profile, settings: old.sessionSettings, reconnect: context,
                                            origin: old.origin, guestOS: old.guestOS, recovery: old.recovery,
+                                           folderShareHandoff: folderHandoff,
                                            ravadaReconnect: old.ravadaReconnect)
         let hosting = NSHostingController(rootView: SessionView(controller: controller))
         hosting.sceneBridgingOptions = [.toolbars, .title]
@@ -228,6 +248,7 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
         if !fullScreen { window.setFrame(frame, display: true) }
         controller.window = window
         windows[controller.id] = (window, controller)
+        if window.isKeyWindow { SessionMenuCenter.shared.update(controller) }
         controller.start()
         if window.isKeyWindow, let view = controller.displayView { window.makeFirstResponder(view) }
     }
@@ -237,6 +258,9 @@ final class SessionWindowManager: NSObject, NSWindowDelegate {
               let entry = windows.first(where: { $0.value.window === window }) else { return }
         entry.value.controller.stop()
         windows.removeValue(forKey: entry.key)
+        if SessionMenuCenter.shared.keyController === entry.value.controller {
+            SessionMenuCenter.shared.update(nil)
+        }
     }
 
     func closeAll() {
