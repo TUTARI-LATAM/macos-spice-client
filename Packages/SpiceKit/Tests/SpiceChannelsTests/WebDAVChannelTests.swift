@@ -3,7 +3,13 @@ import Testing
 @testable import SpiceChannels
 import SpiceTransport
 import SpiceWire
-import WebDAV
+@testable import WebDAV
+
+/// Single-threaded clock used to drive the engine's idle/head deadlines; the
+/// channel/engine serialize all access.
+private final class ChannelTestClock: @unchecked Sendable {
+    var date = Date(timeIntervalSince1970: 1_700_000_000)
+}
 
 /// Unit tests for `WebDAVChannel`: port state machine, mux framing/demux, engine
 /// wiring and the bounded output path. All I/O is in memory (no network).
@@ -21,7 +27,9 @@ struct WebDAVChannelTests {
     }
 
     private func makeHarness(stream: (client: MemoryByteStream, server: any SpiceByteStream)? = nil,
-                             id: UInt8 = 0) async -> Harness {
+                             id: UInt8 = 0,
+                             clock: ChannelTestClock? = nil,
+                             timeoutSweepInterval: Duration = .seconds(5)) async -> Harness {
         let pair: (client: MemoryByteStream, server: any SpiceByteStream)
         if let stream {
             pair = stream
@@ -32,7 +40,15 @@ struct WebDAVChannelTests {
         let connection = ChannelConnection(type: .webdav, id: id, stream: pair.server,
                                            serverCaps: CapabilitySet())
         let (events, sink) = AsyncStream<WebDAVChannelEvent>.makeStream(bufferingPolicy: .unbounded)
-        let channel = WebDAVChannel(id: id, connection: connection, events: sink)
+        let channel = WebDAVChannel(
+            id: id, connection: connection, events: sink,
+            timeoutSweepInterval: timeoutSweepInterval,
+            serverFactory: { root, policy in
+                guard let clock else {
+                    return WebDAVServerCore(root: root, policy: policy)
+                }
+                return WebDAVServerCore(root: root, policy: policy, clock: { clock.date })
+            })
         let runTask = Task { try await channel.run() }
         return Harness(channel: channel, client: pair.client, connection: connection,
                        runTask: runTask, events: events)
@@ -312,6 +328,51 @@ struct WebDAVChannelTests {
         await harness.channel.clearRoot()
         let eof = try await readUntilEOF(harness, clientID: 21)
         #expect(eof)
+        #expect(await harness.channel.connectedClientCount == 0)
+        await stop(harness)
+    }
+
+    // The engine sweeps deadlines on `receive` itself, so these tests target the
+    // silent-guest case the channel's own monitor exists for.
+
+    @Test func silentPartialHeadIsClosedByTheTimeoutMonitor() async throws {
+        let folder = try TempFolder()
+        try folder.write("a.txt", Array("A".utf8))
+        let clock = ChannelTestClock()
+        let harness = await makeHarness(clock: clock, timeoutSweepInterval: .milliseconds(20))
+        await harness.channel.setRoot(folder.url, policy: .readOnly)
+        var events = harness.events.makeAsyncIterator()
+        try await send(harness, PortServerMessage.initialize.rawValue, portInitPayload(opened: true))
+        #expect(await waitForState(&events, .ready))
+
+        try await sendMux(harness, clientID: 61, data: Array("GET /a.txt HTTP/1.1\r\nHo".utf8))
+        #expect(await waitForClientCount(&events, 1))
+        clock.date = clock.date.addingTimeInterval(WebDAVLimit.requestHeadTimeout + 1)
+
+        let response = try await readResponse(harness, clientID: 61)
+        #expect(response.ended)
+        #expect(String(decoding: response.data, as: UTF8.self).contains("HTTP/1.1 408"))
+        #expect(await harness.channel.connectedClientCount == 0)
+        await stop(harness)
+    }
+
+    @Test func idleKeepAliveClientIsClosedByTheTimeoutMonitor() async throws {
+        let folder = try TempFolder()
+        try folder.write("a.txt", Array("A".utf8))
+        let clock = ChannelTestClock()
+        let harness = await makeHarness(clock: clock, timeoutSweepInterval: .milliseconds(20))
+        await harness.channel.setRoot(folder.url, policy: .readOnly)
+        var events = harness.events.makeAsyncIterator()
+        try await send(harness, PortServerMessage.initialize.rawValue, portInitPayload(opened: true))
+        #expect(await waitForState(&events, .ready))
+
+        let keepAlive = Array("GET /a.txt HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n".utf8)
+        try await sendMux(harness, clientID: 62, data: keepAlive)
+        _ = try await readResponseHead(harness, clientID: 62)
+        #expect(await waitForClientCount(&events, 1))
+        clock.date = clock.date.addingTimeInterval(WebDAVLimit.idleTimeout + 1)
+
+        #expect(try await readUntilEOF(harness, clientID: 62))
         #expect(await harness.channel.connectedClientCount == 0)
         await stop(harness)
     }

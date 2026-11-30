@@ -22,6 +22,16 @@ enum SharedDirectoryError: Error, Equatable {
     case io(Int32)
 }
 
+/// Filesystem identity of one resource, used where raw path components are not
+/// enough: APFS is normally case-insensitive and normalization-insensitive, so
+/// two different-looking guest paths can resolve to the same directory or file.
+/// Security-relevant decisions (is this COPY/MOVE onto the source itself or into
+/// its own subtree?) therefore compare `(device, inode)`, not strings.
+struct FileIdentity: Sendable, Equatable {
+    let device: UInt64
+    let inode: UInt64
+}
+
 enum POSIXFile {
     /// Maps `errno` to a typed error; `symlink` cases become `forbidden` because
     /// symlinks are never followed or served.
@@ -175,6 +185,25 @@ final class SharedDirectory {
         }
         let stream = SharedFileStream(fd: fd, offset: offset, length: length)
         return (stream, entry)
+    }
+
+    /// Identity of a path without following a final symlink. Returns `nil` when the
+    /// path does not resolve (missing entry, symlinked parent, ...): callers use it
+    /// only to *reject* unsafe combinations, so falling back to the component check
+    /// on an unresolvable path is safe — the real operation reports the error.
+    func identity(of path: WebDAVPath) -> FileIdentity? {
+        var info = stat()
+        if path.isRoot {
+            guard fstat(rootFD, &info) == 0 else { return nil }
+        } else {
+            guard let parent = try? openDirectory(Array(path.components.dropLast())) else { return nil }
+            defer { Darwin.close(parent) }
+            let name = path.components[path.components.count - 1]
+            guard name.withCString({ fstatat(parent, $0, &info, AT_SYMLINK_NOFOLLOW) }) == 0 else {
+                return nil
+            }
+        }
+        return FileIdentity(device: UInt64(bitPattern: Int64(info.st_dev)), inode: UInt64(info.st_ino))
     }
 
     // MARK: - Space

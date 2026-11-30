@@ -43,8 +43,11 @@ struct FolderShareMenuState: Equatable, Sendable {
     var statusText: String {
         if state == .closed { return String(localized: "Session ended") }
         if !connected { return String(localized: "Not connected") }
-        if hasFolder, let folderName { return String(localized: "Shared: \(folderName)") }
+        // The channel is authoritative: a folder can stay selected (and keep its
+        // security scope for a reconnect) while nothing is served. Saying "Shared"
+        // then would claim a live mount that does not exist.
         if !channelAvailable { return String(localized: "Folder sharing unavailable") }
+        if hasFolder, let folderName { return String(localized: "Shared: \(folderName)") }
         if state == .waitingForGuest { return String(localized: "Waiting for spice-webdavd in the guest") }
         return String(localized: "Stopped")
     }

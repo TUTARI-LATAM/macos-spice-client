@@ -173,6 +173,15 @@ public actor WebDAVServerCore {
                 clients.removeValue(forKey: clientID)
                 client.connection.close()
                 outputs.append(.end(clientID: clientID))
+            } else if client.connection.hasRequestInFlight,
+                      let lastProgress = client.connection.lastProgressAt,
+                      now.timeIntervalSince(lastProgress) > WebDAVLimit.idleTimeout
+            {
+                // No bytes in and none out for a whole idle period: a stalled body
+                // (PUT) or a guest that stopped reading (large GET). Close it so the
+                // engine releases the client, file stream and any PUT temp file.
+                client.connection.enqueueTimeoutResponse()
+                outputs += collectOutputLocked(clientID: clientID)
             }
         }
         return outputs
@@ -184,7 +193,7 @@ public actor WebDAVServerCore {
         var produced = 0
         while produced < WebDAVLimit.maxOutputPerCallBytes {
             let remaining = WebDAVLimit.maxOutputPerCallBytes - produced
-            let chunks = client.connection.drainOutput(totalByteLimit: remaining)
+            let chunks = client.connection.drainOutput(totalByteLimit: remaining, now: clock())
             if chunks.isEmpty { break }
             for chunk in chunks {
                 outputs.append(.bytes(clientID: clientID, data: Data(chunk)))

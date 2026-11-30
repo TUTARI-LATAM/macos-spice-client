@@ -232,8 +232,9 @@ extension WebDAVRequestProcessor {
 
     // MARK: - Header helpers
 
-    /// Only an origin-form absolute path is accepted: a scheme/host in
-    /// `Destination` is rejected (no cross-origin or cross-server MOVE/COPY).
+    /// Accepts an origin-form absolute path or an absolute `http`/`https` URI
+    /// (RFC 4918 §10.3; gvfs sends the latter). The authority is irrelevant for an
+    /// in-process server without a listening socket, so only the path is used.
     func destinationPath(for request: HTTPRequest) -> WebDAVPath? {
         guard let value = request.headers.first("Destination") else { return nil }
         return WebDAVPath.destinationPath(from: value)

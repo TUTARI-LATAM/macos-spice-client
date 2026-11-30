@@ -264,6 +264,21 @@ struct SecurityLimitsTests {
         #expect(!folder.exists("x"))
     }
 
+    @Test func emptyTransferEncodingIsRejectedBeforeServingTheBody() async throws {
+        let folder = try TempFolder()
+        try folder.write("secret.txt", "secret")
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite()))
+        // A peer that frames the body as chunked would see the first bytes as a new
+        // request; this server must refuse the head instead of guessing.
+        let raw = "PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: \r\n\r\n"
+            + "GET /secret.txt HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n"
+        let result = await harness.sendRaw(raw)
+        let text = String(decoding: result.data, as: UTF8.self)
+        #expect(text.contains("HTTP/1.1 400"))
+        #expect(!text.contains("secret"))
+        #expect(!folder.exists("x"))
+    }
+
     @Test func rootDeleteIsAlwaysForbidden() async throws {
         let folder = try TempFolder()
         try folder.write("keep.txt", "keep")

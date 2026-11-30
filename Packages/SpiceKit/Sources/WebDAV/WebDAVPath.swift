@@ -46,12 +46,15 @@ struct WebDAVPath: Sendable, Equatable {
         return path(fromOriginForm: String(afterScheme[slash...]))
     }
 
-    /// Parses a `Destination` header. The engine only accepts a same-origin
-    /// absolute path; scheme and host are rejected (no cross-server MOVE/COPY).
+    /// Parses a `Destination` header. RFC 4918 §10.3 requires class-1 clients to
+    /// send an absolute URI (`http://host/path`); gvfs and the Windows WebClient do.
+    /// An origin-form path is accepted too. The authority is deliberately ignored:
+    /// this server is in-process per SPICE client with no listening socket, so no
+    /// cross-server or cross-origin operation is possible and only the path under
+    /// the shared root matters. Non-HTTP schemes and traversal are still rejected.
     static func destinationPath(from header: String) -> WebDAVPath? {
         let trimmed = header.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("/") else { return nil }
-        return path(fromOriginForm: trimmed)
+        return requestPath(from: trimmed)
     }
 
     /// Absolute path string for a child entry, used by PROPFIND hrefs.

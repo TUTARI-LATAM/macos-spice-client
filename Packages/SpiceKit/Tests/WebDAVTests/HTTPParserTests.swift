@@ -116,6 +116,33 @@ struct HTTPParserTests {
         #expect(try parse("PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: Chunked\r\n\r\n").bodyFraming == .chunked)
     }
 
+    @Test func rejectsTransferEncodingWithNoTokens() {
+        // An empty field must not silently select CL/no-body framing (smuggling shape).
+        #expect(throws: HTTPRequestParseError.self) {
+            try parse("PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: \r\n\r\n")
+        }
+    }
+
+    @Test(arguments: [",chunked", "chunked,", "chunked,,gzip", ", "])
+    func rejectsTransferEncodingWithEmptyListElements(_ value: String) {
+        #expect(throws: HTTPRequestParseError.self) {
+            try parse("PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: \(value)\r\n\r\n")
+        }
+    }
+
+    @Test func rejectsSplitTransferEncodingHeaders() {
+        // Two fields combine into "chunked, chunked", which is not a single chunked coding.
+        #expect(throws: HTTPRequestParseError.self) {
+            try parse("PUT /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n")
+        }
+    }
+
+    @Test func validatesEveryExpectHeader() {
+        #expect(throws: HTTPRequestParseError.invalidExpectation("something-else")) {
+            try parse("PUT /x HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nExpect: something-else\r\nContent-Length: 1\r\n\r\n")
+        }
+    }
+
     @Test func requiresHostOnHTTP11() {
         #expect(throws: HTTPRequestParseError.missingHost) {
             try parse("GET / HTTP/1.1\r\n\r\n")

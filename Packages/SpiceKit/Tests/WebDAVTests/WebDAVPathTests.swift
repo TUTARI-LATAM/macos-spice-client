@@ -87,12 +87,20 @@ struct WebDAVPathTests {
         #expect(WebDAVPath.requestPath(from: path) == nil)
     }
 
-    @Test func destinationRequiresOriginFormPath() {
+    @Test func destinationAcceptsOriginFormAndAbsoluteURI() {
         #expect(WebDAVPath.destinationPath(from: "/a/b")?.components == ["a", "b"])
         #expect(WebDAVPath.destinationPath(from: " /a/b ")?.components == ["a", "b"])
-        #expect(WebDAVPath.destinationPath(from: "http://evil.example/a") == nil)
+        // RFC 4918 §10.3: class-1 clients (gvfs, Windows WebClient) send an absolute
+        // URI. The authority is ignored; only the path under the shared root is used.
+        #expect(WebDAVPath.destinationPath(from: "http://localhost:9843/a/b")?.components == ["a", "b"])
+        #expect(WebDAVPath.destinationPath(from: "https://host/a%20b")?.components == ["a b"])
+        // Still rejected: other schemes, traversal and encoded separators.
+        #expect(WebDAVPath.destinationPath(from: "file:///a") == nil)
+        #expect(WebDAVPath.destinationPath(from: "ftp://host/a") == nil)
         #expect(WebDAVPath.destinationPath(from: "//evil.example/a") == nil)
         #expect(WebDAVPath.destinationPath(from: "a/b") == nil)
+        #expect(WebDAVPath.destinationPath(from: "http://host/%2e%2e/x") == nil)
+        #expect(WebDAVPath.destinationPath(from: "http://host/a%2Fb") == nil)
     }
 
     @Test func hrefPercentEncodesSegments() {

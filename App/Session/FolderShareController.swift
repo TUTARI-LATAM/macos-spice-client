@@ -228,9 +228,11 @@ final class FolderShareController {
 
     /// Hands the selected folder and its held scope to the controller of a replacement
     /// session (reconnect). Returns nil when nothing was selected, and leaves this
-    /// controller owning no scope afterwards.
+    /// controller owning no scope afterwards. It also works after the session-end
+    /// hold in ``holdForReconnect()``: the reconnect decision is made after the old
+    /// session's event stream finished, so release must not happen first.
     func handOffForReconnect() -> Handoff? {
-        guard !stopped, !sessionClosed, let url = selectedFolder else { return nil }
+        guard !stopped, let url = selectedFolder else { return nil }
         let handoff = Handoff(url: url, name: folderName ?? url.lastPathComponent,
                               allowGuestWrite: allowGuestWrite, securityScoped: scopeHeld)
         stopped = true
@@ -342,7 +344,7 @@ final class FolderShareController {
                 refreshState()
                 retrySelectedFolderIfNeeded()
             case .closed:
-                closeForSessionEnd()
+                holdForReconnect()
             }
         case .clientCount(let count):
             clientCount = max(0, count)
@@ -357,7 +359,7 @@ final class FolderShareController {
         guard !stopped, !sessionClosed, eventRevision == 0 else { return }
         switch sessionState {
         case .closed:
-            closeForSessionEnd()
+            holdForReconnect()
         case .unavailable:
             channelAvailable = false
             guestReady = false
@@ -374,20 +376,33 @@ final class FolderShareController {
 
     private func sessionEventsFinished() {
         guard !stopped, !sessionClosed else { return }
-        closeForSessionEnd()
+        holdForReconnect()
     }
 
-    /// The session ended: release the scope, forget the folder and stop listening. The
-    /// session stream is already finished; clearing its root is best effort.
-    private func closeForSessionEnd() {
+    /// The session ended. Stop listening but keep the selection and its security
+    /// scope: an automatic reconnect replaces this controller and adopts the scope
+    /// (``handOffForReconnect()``), so releasing here would silently drop the folder.
+    /// The owner calls ``releaseAfterSessionEnd()`` when no replacement will take it.
+    private func holdForReconnect() {
         guard !sessionClosed else { return }
         sessionClosed = true
         generation &+= 1
         eventTask?.cancel()
         eventTask = nil
-        let selection = detachSelection()
         refreshState()
-        if let selection { enqueueClear(selection) }
+        log.debug("session ended; folder kept for a possible reconnect")
+    }
+
+    /// The session is over for good (ended, reconnect cancelled or refused): release
+    /// the security scope and forget the folder. Idempotent.
+    func releaseAfterSessionEnd() {
+        guard !stopped else { return }
+        stopped = true
+        sessionClosed = true
+        generation &+= 1
+        eventTask?.cancel()
+        eventTask = nil
+        if let selection = detachSelection() { enqueueClear(selection) }
         log.debug("session ended; folder sharing released")
     }
 
