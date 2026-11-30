@@ -20,7 +20,7 @@ Typical user flow: user clicks "SPICE" in the Proxmox web UI → browser downloa
 
 - Wrapping `spice-gtk` / GStreamer / GLib (heavy, LGPL, non-native). Reading their source as a **protocol reference** is fine — see §9 Licensing.
 - iOS/iPadOS/visionOS targets (keep `SpiceKit` platform-agnostic so this stays possible later).
-- WebDAV (folder sharing), port channels in v1 — design for them, don't build them. (USB redirection, ISO mounting and smartcard passthrough **are** in scope — see §7a, §7b and §7c.)
+- ~~WebDAV (folder sharing), port channels in v1 — design for them, don't build them.~~ Superseded by M9: folder sharing over the SPICE WebDAV/port channel is now in scope (see §7f). USB redirection, ISO mounting and smartcard passthrough remain in scope (§7a–§7c).
 - VNC/RDP.
 
 ---
