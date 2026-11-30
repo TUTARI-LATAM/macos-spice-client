@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `main` tras la iteración 0.6.1 (aclaraciones QEMU/clipboard, WebDAV en Files, 0.6.1).
+**Commit:** `main` tras la iteración 0.6.2 (Cmd+C/V live, aclaraciones QEMU/clipboard, ayuda de latencia).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -162,7 +162,19 @@ Resultado final:
   `spice-vdagent` conectado en Kali; si no, `sudo apt install spice-vdagent` y
   `systemctl status spice-vdagentd`.
 
-## 8. Mejoras de resize, clipboard y salida por Right Command
+## 8. Iteración 0.6.2: Cmd+C/V live y latencia
+
+- El mapeo ⌘C/⌘V→Ctrl se puede activar/desactivar **en vivo** desde el menú Clipboard
+  (afecta inmediatamente a todas las vistas de la sesión) y funciona aunque el reenvío
+  general de Command esté desactivado. El usuario pulsa ⌘C/⌘V en el Mac; Linux/Windows
+  reciben Ctrl+C/V.
+- Se añadió una sección de ayuda **Input or display latency** con pasos concretos
+  (QXL vs display previo, Retina, resolución, videostreaming, RTT/pérdida, CPU del guest).
+- La preparación de VM ya no modifica el QEMU agent (0.6.1); solo display y folder sharing.
+- **No hubo cambios en el pipeline de display entre 0.5.0 y 0.6.2**: el retraso debe
+  compararse con un display QXL recién aplicado, red/RTT, Retina/resolución y carga del guest.
+
+## 9. Mejoras de resize, clipboard y salida por Right Command
 
 ### Resize automático
 
@@ -216,7 +228,7 @@ QA-03 está en [docs/review/qa-03.md](review/qa-03.md).
 
 ---
 
-## 9. Ejecución manual
+## 10. Ejecución manual
 
 - La app Debug y Release arrancan sin crash.
 - Ventana principal: 1000×752, identificador `connectionsWindow`.
@@ -228,27 +240,27 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ---
 
-## 10. DMG
+## 11. DMG
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.6.1 --skip-tests --output build/dmg-0.6.1
+  scripts/make-dmg.sh --version 0.6.2 --skip-tests --output build/dmg-0.6.2
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.6.1.dmg
-SHA-256: 89a8c5fc67516d2574231669ea7d89088b4f7d359724137dbb15dcb5b46e7c91
+MacOS-Spice-Client-0.6.2.dmg
+SHA-256: 1d8ea93ac8800843eaa9bc2f144c1c55b75b8aa06e9ffcd087b55df1b0f192d3
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-0.6.1
-shasum -a 256 -c MacOS-Spice-Client-0.6.1.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.6.1.dmg            # OK
+cd build/dmg-0.6.2
+shasum -a 256 -c MacOS-Spice-Client-0.6.2.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.6.2.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -256,7 +268,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 11. Pendiente
+## 12. Pendiente
 
 - Probar contra un Proxmox real: abrir el `.vv` generado por la UI/API y confirmar el fix de CA,
   TLS, audio, USB/ISO y multi-monitor.
@@ -266,7 +278,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 12. Comandos útiles
+## 13. Comandos útiles
 
 ```bash
 # Build Debug
@@ -283,5 +295,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.6.1
+  scripts/make-dmg.sh --version 0.6.2
 ```

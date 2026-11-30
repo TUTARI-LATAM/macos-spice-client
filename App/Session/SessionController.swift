@@ -567,6 +567,17 @@ final class SessionController: RemoteDisplayViewDelegate {
 
     // MARK: Actions
 
+    /// Applies the ⌘C/⌘V→Ctrl editing mapping to the live display views immediately.
+    /// The Settings value remains the General default for new sessions; this lets a user
+    /// turn the Mac-style paste shortcut on without reconnecting.
+    func setCommandEditingMapping(_ enabled: Bool) {
+        settings.mapCommandEditingToControl = enabled
+        for view in displays?.allViews ?? [] {
+            view.mapsCommandEditingToControl = enabled
+        }
+        displayView?.mapsCommandEditingToControl = enabled
+    }
+
     /// Revokes and re-offers the clipboard once without changing the session's preference.
     /// Useful after a guest agent reconnection or a stale offer that left paste unresponsive.
     func refreshClipboardSharing() async {

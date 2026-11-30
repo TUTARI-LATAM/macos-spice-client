@@ -79,6 +79,11 @@ struct ClipboardToolbarItem: View {
                 set: { controller.clipboardSharing.isEnabled = $0 }
             ))
             .disabled(!state.canToggleSharing)
+            Toggle("Send ⌘C/⌘V as Ctrl+C/V for this guest", isOn: Binding(
+                get: { controller.sessionSettings.mapCommandEditingToControl },
+                set: { controller.setCommandEditingMapping($0) }
+            ))
+            Text("Press ⌘C and ⌘V on the Mac. Windows/Linux guests receive Ctrl+C/V, so you do not need to press Control yourself. Applies immediately to this session.")
             Divider()
             Text("Clipboard diagnostics")
             Text("Session: \(connected ? "connected" : "not connected")")

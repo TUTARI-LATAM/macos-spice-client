@@ -83,7 +83,10 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
     /// keep the existing Super forwarding, so this cannot turn arbitrary shortcuts into
     /// Control chords.
     func commandEditingScancode(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> UInt16? {
-        guard mapsCommandEditingToControl, sendsCommandToGuest else { return nil }
+        // This is an explicit user choice for Mac-style paste in the guest, so it still
+        // applies when general Command forwarding is off. Without this, turning off Super
+        // forwarding silently makes ⌘V stop pasting in a Linux/Windows guest.
+        guard mapsCommandEditingToControl else { return nil }
         let modifiers = modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
         guard modifiers == .command else { return nil }
         return Self.commandEditingScancodes[keyCode]
@@ -123,6 +126,9 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
     func defersToAppKitBeforeMenu(command: Bool, keyCode: UInt16,
                                   charactersIgnoringModifiers: String?) -> Bool {
         guard command else { return false }
+        // The explicit ⌘C/⌘V/⌘X→Ctrl mapping wins even when general Command forwarding is
+        // off; otherwise the user's Mac paste shortcut would be swallowed by AppKit.
+        if mapsCommandEditingToControl, Self.isEditingChord(keyCode: keyCode) { return false }
         guard sendsCommandToGuest else { return true }
         return isReservedCommandChord(keyCode: keyCode, charactersIgnoringModifiers: charactersIgnoringModifiers)
     }
@@ -146,6 +152,7 @@ struct DisplayKeyEquivalentPolicy: Equatable, Sendable {
             // Ctrl/Option combinations go to the guest, not to the menu bar.
             return .guest
         }
+        if mapsCommandEditingToControl, Self.isEditingChord(keyCode: keyCode) { return .guest }
         guard sendsCommandToGuest else { return .appKit }
         if isReservedCommandChord(keyCode: keyCode, charactersIgnoringModifiers: charactersIgnoringModifiers) {
             return .appKit

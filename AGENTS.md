@@ -384,7 +384,7 @@ Goal: pick an `.iso` on the Mac and have it appear in the guest as a CD/DVD driv
 ## 8. Input & window behaviour
 
 - Capture keyboard in a first-responder `NSView`; map `NSEvent.keyCode` (macOS virtual key) → PC AT set-1 scancode via a static table in `App/Input/Keymap.swift`. Extended keys (arrows, Ins/Del/Home/End/PgUp/PgDn, right Ctrl/Alt, keypad Enter/÷) use the `0xE0` prefix; key-up sets bit `0x80` on the scancode byte. Verify encoding against `spice-gtk` before shipping.
-- Cmd key: configurable — send as Windows/Super, or reserve for macOS shortcuts (default: reserve Cmd+Q/W/H/Tab/Space and Cmd+?; send everything else). Plain ⌘C/⌘V/⌘X are sent as the guest's Ctrl chords by default so ⌘V pastes in Windows/Linux guests (⌘V only pastes in a macOS guest); the mapping is user-disableable and applies to new sessions.
+- Cmd key: configurable — send as Windows/Super, or reserve for macOS shortcuts (default: reserve Cmd+Q/W/H/Tab/Space and Cmd+?; send everything else). Plain ⌘C/⌘V/⌘X are sent as the guest's Ctrl chords by default so pressing ⌘V on the Mac pastes in Windows/Linux guests (⌘V only pastes literally in a macOS guest); the mapping is live-toggleable from the Clipboard menu, works even when general Command forwarding is off, and is user-disableable.
 - Provide menu items + `.vv`-defined hotkeys for: Send Ctrl+Alt+Del (`secure-attention`), Release cursor, Toggle fullscreen. The session toolbar groups the same actions, plus Resize Guest to Window, in one quick-actions menu.
 - Pointer: client mode = absolute positions, system cursor hidden only over the view. Server mode = pointer lock (`CGAssociateMouseAndMouseCursorPosition(false)` + relative deltas), release via hotkey.
 - Sync Caps/Num/Scroll lock state on focus gain.

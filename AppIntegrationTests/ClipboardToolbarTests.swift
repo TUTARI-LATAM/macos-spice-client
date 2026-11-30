@@ -120,7 +120,8 @@ struct ClipboardToolbarTests {
         let off = DisplayKeyEquivalentPolicy(sendsCommandToGuest: true)
         #expect(off.commandEditingScancode(keyCode: UInt16(kVK_ANSI_V), modifierFlags: .command) == nil)
         let disabled = DisplayKeyEquivalentPolicy(sendsCommandToGuest: false, mapsCommandEditingToControl: true)
-        #expect(disabled.commandEditingScancode(keyCode: UInt16(kVK_ANSI_V), modifierFlags: .command) == nil)
+        #expect(disabled.commandEditingScancode(keyCode: UInt16(kVK_ANSI_V), modifierFlags: .command) == 0x2F,
+                "The explicit editing mapping must still work when general Command forwarding is off")
     }
 
     @Test func controlChordStepsReleaseSuperOnlyWhenItIsAlreadyOnTheWire() {
@@ -170,7 +171,8 @@ struct ClipboardToolbarTests {
                    charactersIgnoringModifiers: "c", menuHandled: false) == .guest)
         #expect(DisplayKeyEquivalentPolicy(sendsCommandToGuest: false, mapsCommandEditingToControl: true)
             .route(command: true, keyCode: UInt16(kVK_ANSI_C),
-                   charactersIgnoringModifiers: "c", menuHandled: false) == .appKit)
+                   charactersIgnoringModifiers: "c", menuHandled: false) == .guest,
+                "The explicit ⌘C/⌘V mapping also works when general Command forwarding is off")
     }
 
     // MARK: View-level keyboard routing
