@@ -165,6 +165,23 @@ trusts a declared length for allocation.
 - Proxmox: VM **Spice Enhancements → Folder Sharing** enabled
   (`qm set <vmid> -spice_enhancements foldersharing=1`); the guest must run
   `spice-webdavd`.
+- Proxmox one-button preparation: the wrench button on a VM in **Virtual Machines**
+  reads the current configuration, shows the exact keys it will write
+  (`spice_enhancements` with `foldersharing=1` while preserving existing
+  sub-options, `vga: qxl` when the display is not SPICE, and `agent: 1` while
+  preserving its other options), and requires confirmation before writing. A
+  running VM is gracefully rebooted, a stopped VM is started and a paused VM is
+  resumed; a paused VM may need a later restart before the hardware options take
+  effect. Nothing is written when the VM is already configured. The token needs
+  VM.Config.Options, VM.Config.HWType, VM.PowerMgmt and VM.GuestAgent.Audit on
+  the VM (see [`PROXMOX.md`](PROXMOX.md) §3.2).
+- After applying, the app shows copyable guest commands chosen from the QEMU guest
+  agent's `get-osinfo`: Debian/Kali/Ubuntu (`apt`), RHEL/CentOS/Fedora/Rocky/Alma
+  (`dnf`), SUSE (`zypper`), Arch (`pacman`), or Windows read-only guidance. If the
+  agent does not answer (missing/disabled/no VM.GuestAgent.Audit), the app does not
+  guess a distribution: it shows generic Linux steps and how to install and start
+  the QEMU guest agent. The app never installs guest packages or runs guest
+  commands itself.
 - Linux: mount `dav://localhost:9843` with gvfs (GVfs DAV backend) or davfs2.
   gvfs sends absolute-URI `Destination` headers (accepted) and does not require
   class-2 locks for mounts; this combination is expected to work but has not yet

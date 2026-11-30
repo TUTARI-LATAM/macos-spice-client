@@ -11,6 +11,9 @@ public enum ProxmoxError: Error, Equatable, Sendable, LocalizedError {
     case untrustedCertificate(sha256: String)
     case unauthorized
     case forbidden(String)
+    /// A `PUT …/config` was refused. The token needs the configuration permissions listed in
+    /// ``errorDescription``; the raw Proxmox message is kept for context.
+    case configWriteForbidden(String)
     case http(status: Int, message: String)
     case invalidResponse
     case invalidConfiguration(String)
@@ -26,6 +29,12 @@ public enum ProxmoxError: Error, Equatable, Sendable, LocalizedError {
             "Proxmox rejected the API token. Check the token ID and secret."
         case .forbidden(let message):
             "The API token isn’t allowed to do this (\(message)). It needs VM.Audit, VM.PowerMgmt and VM.Console on the VM."
+        case .configWriteForbidden(let message):
+            "The API token isn’t allowed to change this VM’s configuration (\(message)). It needs "
+                + "VM.Config.Options to change Spice Enhancements and the guest agent, "
+                + "VM.Config.HWType to change the display, VM.PowerMgmt to start, reboot or resume "
+                + "the VM, and VM.GuestAgent.Audit to detect the guest OS. Assign these to the "
+                + "token (not only to its user) on the VM."
         case .http(let status, let message):
             "Proxmox returned HTTP \(status)\(message.isEmpty ? "" : ": \(message)")."
         case .invalidResponse:
@@ -130,21 +139,72 @@ public final class ProxmoxClient: Sendable {
 
     /// The VM's typed configuration (`ostype`, guest agent, display and CD/DVD volumes).
     /// Requires VM.Audit, like ``status(node:vmid:)``.
-    public func vmConfig(node: String, vmid: Int) async throws(ProxmoxError) -> ProxmoxVMConfig {
+    ///
+    /// - Parameter current: when `true`, asks Proxmox for the configuration that is active
+    ///   right now instead of one with pending changes applied. That is what the preparation
+    ///   flow needs: pending QEMU options only take effect after the VM restarts.
+    public func vmConfig(node: String, vmid: Int, current: Bool = false)
+        async throws(ProxmoxError) -> ProxmoxVMConfig {
         let node = try segment(node)
-        let data = try await request("GET", "nodes/\(node)/qemu/\(vmid)/config")
+        let data = try await request("GET", "nodes/\(node)/qemu/\(vmid)/config",
+                                     query: current ? [("current", "1")] : [])
         guard let object = data as? [String: Any] else { throw .invalidResponse }
         return ProxmoxVMConfig(json: object)
+    }
+
+    /// Writes VM configuration options with `PUT /nodes/{node}/qemu/{vmid}/config`.
+    ///
+    /// Values are form-encoded, exactly as `qm set` sends them. When `digest` is the digest of
+    /// the configuration that was read, Proxmox refuses the write if someone else changed the
+    /// config in between (`detected modified config file`) instead of clobbering it.
+    ///
+    /// Requires VM.Config.Options (Spice Enhancements, guest agent) and VM.Config.HWType
+    /// (display) — a refusal is reported as ``ProxmoxError/configWriteForbidden(_:)``.
+    /// Proxmox answers with `{"data": null}`; that is a success, not an unexpected response.
+    public func updateVMConfig(node: String, vmid: Int, values: [String: String],
+                               digest: String? = nil) async throws(ProxmoxError) {
+        let node = try segment(node)
+        guard !values.isEmpty else { return }
+        var form = values.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        if let digest, !digest.isEmpty { form.append(("digest", digest)) }
+        do {
+            _ = try await request("PUT", "nodes/\(node)/qemu/\(vmid)/config", form: form,
+                                  allowsNullData: true)
+        } catch .forbidden(let message) {
+            throw .configWriteForbidden(message)
+        }
     }
 
     /// `running`, `paused`, `stopped`, … (QMP status when available: `status` alone never
     /// says `paused`).
     public func status(node: String, vmid: Int) async throws(ProxmoxError) -> String {
+        try await statusDetail(node: node, vmid: vmid).status
+    }
+
+    /// `status/current` with the fields needed to tell a restart apart from a VM that was
+    /// already running (`uptime` resets on restart).
+    public func statusDetail(node: String, vmid: Int) async throws(ProxmoxError) -> ProxmoxVMStatusDetail {
         let node = try segment(node)
         let data = try await request("GET", "nodes/\(node)/qemu/\(vmid)/status/current")
         guard let object = data as? [String: Any], let status = object["status"] as? String else { throw .invalidResponse }
-        if status == "running", let qmp = object["qmpstatus"] as? String { return qmp }
-        return status
+        let uptime = (object["uptime"] as? NSNumber)?.intValue
+        if status == "running", let qmp = object["qmpstatus"] as? String {
+            return ProxmoxVMStatusDetail(status: qmp, uptime: uptime)
+        }
+        return ProxmoxVMStatusDetail(status: status, uptime: uptime)
+    }
+
+    /// The guest OS as reported by the QEMU guest agent (`guest-get-osinfo`, PVE 7.2+).
+    ///
+    /// Best effort by design: the main preparation flow must not fail because the agent is
+    /// missing, disabled, still booting or not permitted. Any error (including a 403 for a
+    /// token without VM.GuestAgent.Audit) returns `nil`; the caller then shows generic guest
+    /// steps instead of pretending to know the distribution.
+    public func guestOSInfo(node: String, vmid: Int) async -> ProxmoxGuestAgentOSInfo? {
+        guard let node = try? segment(node) else { return nil }
+        guard let data = try? await request("POST", "nodes/\(node)/qemu/\(vmid)/agent/get-osinfo"),
+              let object = data as? [String: Any] else { return nil }
+        return ProxmoxGuestAgentOSInfo(json: object)
     }
 
     public func perform(_ action: ProxmoxPowerAction, node: String, vmid: Int) async throws(ProxmoxError) {
@@ -215,7 +275,8 @@ public final class ProxmoxClient: Sendable {
     }
 
     private func request(_ method: String, _ path: String, query: [(String, String)] = [],
-                         form: [(String, String)] = []) async throws(ProxmoxError) -> Any {
+                         form: [(String, String)] = [],
+                         allowsNullData: Bool = false) async throws(ProxmoxError) -> Any {
         var components = URLComponents()
         components.scheme = "https"
         components.host = server.host.hasPrefix("[") ? String(server.host.dropFirst().dropLast()) : server.host
@@ -227,7 +288,7 @@ public final class ProxmoxClient: Sendable {
         request.httpMethod = method
         request.setValue(authorization, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if method == "POST" {
+        if method == "POST" || method == "PUT" {
             var body = URLComponents()
             body.queryItems = form.map { URLQueryItem(name: $0.0, value: $0.1) }
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -246,10 +307,18 @@ public final class ProxmoxClient: Sendable {
             throw .transport((error as NSError).localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else { throw .invalidResponse }
-        let json = try? JSONSerialization.jsonObject(with: data)
+        let json: Any? = data.isEmpty ? nil : try? JSONSerialization.jsonObject(with: data)
         switch http.statusCode {
         case 200..<300:
-            guard let object = json as? [String: Any], let payload = object["data"] else { throw .invalidResponse }
+            if data.isEmpty, allowsNullData { return NSNull() }
+            guard let object = json as? [String: Any] else { throw .invalidResponse }
+            guard let payload = object["data"] else {
+                // `PUT …/config` is documented to answer with `{"data": null}`; some builds
+                // send an empty body instead. Both are successes for that endpoint.
+                if allowsNullData { return NSNull() }
+                throw .invalidResponse
+            }
+            if payload is NSNull, !allowsNullData { throw .invalidResponse }
             return payload
         case 401:
             throw .unauthorized

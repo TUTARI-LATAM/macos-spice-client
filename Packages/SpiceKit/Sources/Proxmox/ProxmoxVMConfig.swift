@@ -126,10 +126,15 @@ public struct ProxmoxVMConfig: Sendable, Hashable {
     public var discImages: [ProxmoxConfigDiscImage]
     /// Raw values of the VM's drive keys (`ide*`, `sata*`, `scsi*`, `virtio*`, `cdrom`).
     public var driveKeys: [String: String]
+    /// SHA-1 digest of the VM's configuration file, as returned by `GET …/config`.
+    /// ``ProxmoxClient/updateVMConfig(node:vmid:values:digest:)`` sends it so Proxmox can
+    /// reject the write if another user changed the config in the meantime.
+    public var digest: String?
 
     public init(ostype: String? = nil, agentConfig: String? = nil, vga: String? = nil,
                 spiceEnhancements: String? = nil,
-                discImages: [ProxmoxConfigDiscImage] = [], driveKeys: [String: String] = [:]) {
+                discImages: [ProxmoxConfigDiscImage] = [], driveKeys: [String: String] = [:],
+                digest: String? = nil) {
         self.ostype = ostype
         self.guestOS = ProxmoxGuestOS(ostype: ostype)
         self.agentConfig = agentConfig
@@ -140,6 +145,7 @@ public struct ProxmoxVMConfig: Sendable, Hashable {
         self.spiceEnhancements = spiceEnhancements
         self.folderSharingEnabled = Self.folderSharingEnabled(in: spiceEnhancements)
         self.discImages = discImages
+        self.digest = digest
     }
 
     /// Decodes the `data` object returned by `GET /nodes/{node}/qemu/{vmid}/config`.
@@ -158,7 +164,8 @@ public struct ProxmoxVMConfig: Sendable, Hashable {
                   vga: Self.text(json["vga"]),
                   spiceEnhancements: Self.text(json["spice_enhancements"]),
                   discImages: uniqueImages.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending },
-                  driveKeys: drives)
+                  driveKeys: drives,
+                  digest: Self.text(json["digest"]))
     }
 
     // MARK: Parsing helpers

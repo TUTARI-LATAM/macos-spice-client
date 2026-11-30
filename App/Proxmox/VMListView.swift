@@ -18,6 +18,8 @@ struct VMListView: View {
     @State private var loaded: Set<UUID> = []
     @State private var busy: Set<String> = []
     @State private var loading = false
+    /// VM whose "Prepare for folder sharing" sheet is open.
+    @State private var prepareTarget: PrepareTarget?
 
     var body: some View {
         Group {
@@ -73,6 +75,9 @@ struct VMListView: View {
                 await reload()
             }
         }
+        .sheet(item: $prepareTarget, onDismiss: { Task { await reload() } }) { target in
+            ProxmoxPrepareView(vm: target.vm, server: target.server, store: store)
+        }
     }
 
     private func row(_ vm: ProxmoxVM, server: ProxmoxServer) -> some View {
@@ -92,6 +97,16 @@ struct VMListView: View {
             Button(vm.isRunning ? "Connect" : vm.isPaused ? "Resume & Connect" : "Start & Connect") { connect(vm, server) }
                 .disabled(busy.contains(vm.id))
                 .accessibilityHint(Text("Opens \(vm.name) in a new window"))
+            Button { prepareTarget = PrepareTarget(vm: vm, server: server) } label: {
+                Image(systemName: "wrench.and.screwdriver")
+                    .frame(width: 22)
+            }
+            .buttonStyle(.borderless)
+            .disabled(busy.contains(vm.id))
+            .help("Prepare this VM for SPICE folder sharing")
+            .accessibilityLabel(Text("Prepare \(vm.name) for SPICE folder sharing"))
+            .accessibilityHint(Text("Shows the changes needed for folder sharing and the guest steps"))
+            .accessibilityIdentifier("proxmoxPrepare-\(vm.id)")
             Menu {
                 powerItems(vm, server: server)
             } label: {
@@ -103,7 +118,13 @@ struct VMListView: View {
             .help("Power")
             .accessibilityLabel(Text("Power options for \(vm.name)"))
         }
-        .contextMenu { powerItems(vm, server: server) }
+        .contextMenu {
+            Button { prepareTarget = PrepareTarget(vm: vm, server: server) } label: {
+                Label("Prepare for SPICE Folder Sharing…", systemImage: "wrench.and.screwdriver")
+            }
+            Divider()
+            powerItems(vm, server: server)
+        }
     }
 
     @ViewBuilder
@@ -189,6 +210,14 @@ struct VMListView: View {
     private struct ConfigNotice: Equatable {
         var vmName: String
         var warnings: [ProxmoxConfigWarning]
+    }
+
+    /// Identifiable target for the preparation sheet; the server travels with the VM so the
+    /// sheet never has to re-resolve it from a host name.
+    private struct PrepareTarget: Identifiable {
+        var vm: ProxmoxVM
+        var server: ProxmoxServer
+        var id: String { vm.id }
     }
 
     private func run(_ action: ProxmoxPowerAction, _ vm: ProxmoxVM, _ server: ProxmoxServer) {

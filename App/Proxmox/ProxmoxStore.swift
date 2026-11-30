@@ -142,6 +142,140 @@ final class ProxmoxStore {
         throw ProxmoxError.http(status: 0, message: String(localized: "the VM didn’t start within a minute"))
     }
 
+    // MARK: Folder-sharing preparation
+
+    /// Reads the VM's current configuration and guest OS without changing anything, for the
+    /// "Prepare for folder sharing" confirmation sheet. Reading `current` values (instead of
+    /// pending ones) is what lets the sheet say exactly what is still missing after a previous
+    /// attempt that was never followed by a restart.
+    func previewPreparation(vm: ProxmoxVM, on server: ProxmoxServer)
+        async throws -> ProxmoxPreparationPreview {
+        let client = try client(for: server)
+        let config = try await readableConfiguration(client, node: vm.node, vmid: vm.vmid)
+        var current = vm
+        current.status = (try? await client.status(node: vm.node, vmid: vm.vmid)) ?? vm.status
+        let osInfo = await client.guestOSInfo(node: vm.node, vmid: vm.vmid)
+        return ProxmoxPreparationPreview(vm: current, config: config, osInfo: osInfo)
+    }
+
+    /// The one-button preparation: writes the plan's configuration values, then restarts the
+    /// VM (running), starts it (stopped) or resumes it (paused), and finally detects the guest
+    /// OS for the manual guest-side steps.
+    ///
+    /// The caller is responsible for showing the confirmation first; this method never asks.
+    /// A failed configuration write is reported before any power action is taken.
+    func prepareForFolderSharing(vm: ProxmoxVM, on server: ProxmoxServer)
+        async throws -> ProxmoxPreparationResult {
+        let client = try client(for: server)
+        let config = try await readableConfiguration(client, node: vm.node, vmid: vm.vmid)
+        let plan = ProxmoxVMConfigurationPlan(config: config)
+        var current = vm
+        current.status = (try? await client.status(node: vm.node, vmid: vm.vmid)) ?? vm.status
+
+        if plan.isAlreadyConfigured {
+            let osInfo = await client.guestOSInfo(node: vm.node, vmid: vm.vmid)
+            return ProxmoxPreparationResult(
+                vm: current, alreadyConfigured: true, changedSettings: [], powerAction: nil,
+                finalStatus: current.status, osInfo: osInfo,
+                instructions: GuestFolderSharingInstructions(osInfo: osInfo,
+                                                             guestOS: config.guestOS),
+                notes: [])
+        }
+
+        // A token without VM.Config.Options / VM.Config.HWType fails here, before any reboot.
+        try await client.updateVMConfig(node: vm.node, vmid: vm.vmid, values: plan.values,
+                                        digest: config.digest)
+
+        var powerAction: ProxmoxPowerAction
+        var notes: [String] = []
+        switch current.status {
+        case "running":
+            powerAction = .reboot
+            let before = try? await client.statusDetail(node: vm.node, vmid: vm.vmid)
+            try await client.perform(.reboot, node: vm.node, vmid: vm.vmid)
+            try await waitAfterRestart(client, node: vm.node, vmid: vm.vmid,
+                                       previousUptime: before?.uptime)
+        case "paused", "suspended":
+            powerAction = .resume
+            try await client.perform(.resume, node: vm.node, vmid: vm.vmid)
+            try await waitForRunningState(client, node: vm.node, vmid: vm.vmid)
+            notes.append(String(localized: "The paused VM was resumed. The new display and folder-sharing settings take effect the next time the guest restarts, so reboot it in Proxmox when convenient."))
+        default:
+            powerAction = .start
+            try await client.perform(.start, node: vm.node, vmid: vm.vmid)
+            try await waitForRunningState(client, node: vm.node, vmid: vm.vmid)
+        }
+
+        let finalStatus = (try? await client.status(node: vm.node, vmid: vm.vmid)) ?? "running"
+        let osInfo = await waitForGuestAgent(client, node: vm.node, vmid: vm.vmid)
+        if osInfo == nil {
+            notes.append(String(localized: "The QEMU guest agent didn’t answer within about 20 seconds, so the guest OS couldn’t be detected. The guest steps below are generic; open this panel again after the guest has finished starting to detect it."))
+        }
+        return ProxmoxPreparationResult(
+            vm: current, alreadyConfigured: false, changedSettings: plan.changes,
+            powerAction: powerAction, finalStatus: finalStatus, osInfo: osInfo,
+            instructions: GuestFolderSharingInstructions(osInfo: osInfo, guestOS: config.guestOS),
+            notes: notes)
+    }
+
+    /// Reads the configuration that is active now; a failure is reported as "cannot verify"
+    /// rather than being treated as "nothing to change".
+    private func readableConfiguration(_ client: ProxmoxClient, node: String, vmid: Int)
+        async throws -> ProxmoxVMConfig {
+        do {
+            return try await client.vmConfig(node: node, vmid: vmid, current: true)
+        } catch {
+            throw ProxmoxPreparationError.cannotVerifyConfiguration(
+                reason: error.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    /// Waits after a graceful reboot. Accepted evidence, in order: a non-`running` state while
+    /// the guest restarts, or a smaller `uptime` than before. Some guest-internal reboots keep
+    /// QEMU (and its uptime) running; after 30 s of a continuously running VM the restart is
+    /// treated as done instead of blocking the sheet indefinitely.
+    private func waitAfterRestart(_ client: ProxmoxClient, node: String, vmid: Int,
+                                  previousUptime: Int?) async throws {
+        var sawNotRunning = false
+        for attempt in 0..<120 {
+            if let detail = try? await client.statusDetail(node: node, vmid: vmid) {
+                if detail.status != "running" {
+                    sawNotRunning = true
+                } else if sawNotRunning {
+                    return
+                } else if let previousUptime, let uptime = detail.uptime, uptime < previousUptime {
+                    return
+                } else if attempt >= 30 {
+                    return
+                }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        throw ProxmoxPreparationError.didNotReachRunningState(
+            reason: String(localized: "It didn’t report a running state within two minutes."))
+    }
+
+    private func waitForRunningState(_ client: ProxmoxClient, node: String, vmid: Int)
+        async throws {
+        for _ in 0..<120 {
+            if try await client.status(node: node, vmid: vmid) == "running" { return }
+            try await Task.sleep(for: .seconds(1))
+        }
+        throw ProxmoxPreparationError.didNotReachRunningState(
+            reason: String(localized: "It didn’t start within two minutes."))
+    }
+
+    /// Best-effort OS detection after the guest starts. The agent needs a few seconds after
+    /// boot; the whole flow still succeeds without it, with generic guest instructions.
+    private func waitForGuestAgent(_ client: ProxmoxClient, node: String, vmid: Int)
+        async -> ProxmoxGuestAgentOSInfo? {
+        for attempt in 0..<10 {
+            if let info = await client.guestOSInfo(node: node, vmid: vmid) { return info }
+            if attempt < 9 { try? await Task.sleep(for: .seconds(2)) }
+        }
+        return nil
+    }
+
     /// Asks before actions that cut the guest off.
     static func confirm(_ action: ProxmoxPowerAction, vmName: String) -> Bool {
         guard action.isDestructive else { return true }

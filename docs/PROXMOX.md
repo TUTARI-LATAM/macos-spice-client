@@ -123,6 +123,42 @@ de la barra de envío; no inventa mensajes de protocolo.
 
 ---
 
+## 3.2 Preparación de la VM para compartir carpetas (un botón)
+
+La ventana **Virtual Machines** muestra un botón de llave inglesa en cada VM (y una
+entrada equivalente en su menú contextual). Abre una hoja que:
+
+1. Lee `GET …/config?current=1` (con `digest`) y muestra los valores actuales de
+   display (`vga`), agente invitado (`agent`) y Spice Enhancements → Folder Sharing
+   (`spice_enhancements`), sin cambiar nada.
+2. Calcula un plan puro (`ProxmoxVMConfigurationPlan`) que solo propone:
+   - `spice_enhancements` con `foldersharing=1`, conservando las demás claves
+     (`videostreaming=all`, …);
+   - `vga: qxl` solo si el display actual no es SPICE (se respetan `qxl2`…`qxl4`);
+   - `agent: 1` solo si está desactivado, conservando `fstrim_cloned_disks`,
+     `freeze-fs`, etc. Un `agent` ya activo no se reescribe.
+   No toca `ostype`, discos, red, TLS ni ninguna otra opción.
+3. Muestra la lista exacta de cambios y advierte del reinicio antes de escribir.
+4. Aplica con `PUT …/config` (form-encoded, con `digest`) y después:
+   - VM encendida → `reboot` suave y espera a que vuelva a `running`;
+   - VM apagada → `start` y espera;
+   - VM pausada → `resume` y espera (los ajustes de hardware pueden necesitar un
+     reinicio posterior; la hoja lo explica).
+5. Pregunta al agente por `guest-get-osinfo` (mejor esfuerzo) y muestra comandos
+   copiables para el SO detectado. Si el agente no responde, no inventa la
+   distribución: muestra pasos genéricos de Linux y cómo instalar/arrancar el
+   agente; Windows queda como guía de solo lectura (la app no implementa
+   LOCK/UNLOCK).
+
+El token de API necesita `VM.Config.Options` (Spice Enhancements y agente),
+`VM.Config.HWType` (display), `VM.PowerMgmt` (encender, reiniciar, reanudar) y
+`VM.GuestAgent.Audit` (detección del SO), asignados al token y no solo a su
+usuario. Un 403 de escritura se traduce a un error tipado que enumera esos
+permisos. Si no se puede leer `/config`, la app distingue "no se puede verificar"
+de "ya está configurada" y no escribe nada.
+
+---
+
 ## 4. Mejoras recomendadas
 
 ### 4.1 Separar “host de API” de “host del proxy SPICE”
@@ -251,7 +287,8 @@ El script de DMG no decide esto; solo empaqueta. Ver [`docs/DMG.md`](DMG.md).
 - [x] Lectura de `/config` + avisos de guest agent, display y discos (sin bloquear).
 - [ ] Host de proxy SPICE configurable.
 - [ ] Refresco de nodo tras migración.
-- [ ] Folder sharing WebDAV.
+- [x] Folder sharing WebDAV.
+- [x] Preparación de la VM en un botón (spice_enhancements, vga, agent, reinicio) + detección del SO invitado.
 - [x] Cask, README y workflow de release apuntan a TUTARI-LATAM (con guarda de URL).
 - [ ] Identidad interna del fork (bundle ID, UTI, subsystem, Keychain) decidida y aplicada.
 - [ ] Test de integración contra un PVE real (token con permisos mínimos, TLS, reconexión).
@@ -271,3 +308,10 @@ El script de DMG no decide esto; solo empaqueta. Ver [`docs/DMG.md`](DMG.md).
    se abre. VM con `ide2` apuntando a un `.dmg` → aviso de DMG inválido.
 8. “Foldersharing” activo + `spice-webdavd` → carpeta visible en el huésped (tras implementar
    WebDAV).
+9. Token con solo `VM.Audit` → el botón de preparación falla antes de escribir y el mensaje
+   enumera VM.Config.Options, VM.Config.HWType, VM.PowerMgmt y VM.GuestAgent.Audit.
+10. Token completo → preparar una VM encendida (reinicio), apagada (arranque) y pausada
+    (reanudación); después, el mismo botón debe decir "ya configurada" sin reiniciar.
+11. VM con agente invitado → la hoja detecta la distribución y muestra los comandos de su
+    familia (apt/dnf/zypper/pacman). Sin agente → pasos genéricos y cómo instalarlo; una VM
+    Windows debe mostrar solo la guía de solo lectura.
