@@ -32,7 +32,7 @@ let package = Package(
         .target(name: "SpiceAgent", dependencies: ["SpiceWire"], swiftSettings: strictSettings),
         .target(
             name: "SpiceChannels",
-            dependencies: ["SpiceWire", "SpiceCodecs", "SpiceTransport", "SpiceAgent", "USBRedirWire"],
+            dependencies: ["SpiceWire", "SpiceCodecs", "SpiceTransport", "SpiceAgent", "USBRedirWire", "WebDAV"],
             swiftSettings: strictSettings
         ),
         .target(name: "USBHost", dependencies: ["USBRedirWire"], swiftSettings: strictSettings),
@@ -47,7 +47,7 @@ let package = Package(
             name: "SpiceKit",
             dependencies: [
                 "VVFile", "SpiceWire", "SpiceCodecs", "SpiceTransport",
-                "SpiceChannels", "SpiceAgent", "USBRedirWire", "USBEmulation", "USBHost", "SmartcardHost", "Proxmox", "Ravada", "AudioHost",
+                "SpiceChannels", "SpiceAgent", "USBRedirWire", "USBEmulation", "USBHost", "SmartcardHost", "Proxmox", "Ravada", "AudioHost", "WebDAV",
             ],
             swiftSettings: strictSettings
         ),
@@ -66,7 +66,7 @@ let package = Package(
         .testTarget(name: "AudioHostTests", dependencies: ["AudioHost"]),
         .testTarget(
             name: "SpiceChannelsTests",
-            dependencies: ["SpiceChannels", "SpiceWire", "SpiceCodecs", "SpiceTransport", "USBRedirWire", "SpiceAgent"]
+            dependencies: ["SpiceChannels", "SpiceWire", "SpiceCodecs", "SpiceTransport", "USBRedirWire", "SpiceAgent", "WebDAV"]
         ),
     ],
     swiftLanguageModes: [.v6]

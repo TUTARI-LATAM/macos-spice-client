@@ -11,6 +11,7 @@
 @_exported import USBHost
 @_exported import USBRedirWire
 @_exported import VVFile
+@_exported import WebDAV
 import Foundation
 
 /// Lifecycle of a session.
@@ -123,6 +124,9 @@ public actor SpiceSession {
     /// Clipboard messages from the guest (CLIPBOARD selection only; text already in macOS
     /// form: LF line endings, no trailing NUL).
     public nonisolated let clipboardEvents: AsyncStream<AgentClipboardDelivery>
+    /// Folder sharing (SPICE webdav channel) availability/state/client count. Separate
+    /// from `events` so existing consumers are unaffected; see `FolderSharingEvent`.
+    public nonisolated let folderSharingEvents: AsyncStream<FolderSharingEvent>
 
     private nonisolated let eventSink: AsyncStream<SessionEvent>.Continuation
     private nonisolated let displaySink: AsyncStream<DisplayEvent>.Continuation
@@ -137,6 +141,7 @@ public actor SpiceSession {
     private var record: RecordChannel?
     private var audio = AudioSupport()
     private nonisolated let clipboardSink: ClipboardDeliveryBuffer
+    private nonisolated let folderSharingSink: AsyncStream<FolderSharingEvent>.Continuation
     var guestAgentCaps = CapabilitySet()
     var clipboardFailed = false
     private nonisolated let monitorResizeAuthorities = (0..<SpiceSession.maxDisplays).map { _ in MonitorResizeAuthority() }
@@ -160,6 +165,8 @@ public actor SpiceSession {
     static let maxUSBSlots = 16
     private let localUSBFilter: USBFilter?
     private var smartcard: SmartcardChannel?
+    /// Folder sharing: the optional webdav channel and its app-facing state.
+    var folderSharing = FolderSharingSessionState()
     /// `enable-smartcard=0` disables smartcards on every transport (channel and USB reader).
     public nonisolated let smartcardAllowed: Bool
     private var tasks: [Task<Void, Never>] = []
@@ -180,6 +187,7 @@ public actor SpiceSession {
         (playbackEvents, playbackSink) = PlaybackEventBuffer.makeStream()
         (recordEvents, recordSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(16))
         (clipboardEvents, clipboardSink) = ClipboardDeliveryBuffer.makeStream()
+        (folderSharingEvents, folderSharingSink) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
         usbAllowed = profile.enableUSBRedirection != false
         localUSBFilter = profile.usbFilter
         smartcardAllowed = profile.enableSmartcard != false
@@ -493,6 +501,7 @@ public actor SpiceSession {
         let unique = list.filter { seen.insert($0).inserted }
         eventSink.yield(.displayChannels(unique.filter { $0.type == .display }.map(\.id).sorted()))
         var usbCount = 0
+        var webdavCount = 0
         let wanted = unique.filter { entry in
             switch entry.type {
             case .display:
@@ -510,6 +519,14 @@ public actor SpiceSession {
                 return audio.playback && entry.id == 0
             case .record:
                 return audio.record && entry.id == 0
+            case .webdav:
+                // One optional folder-sharing channel, any id (spice-server maps the
+                // org.spice-space.webdav.0 port to this type; the id is not fixed).
+                // Linked at session start because the ticket cannot be reused later.
+                // Unknown SPICE_CHANNEL_PORT entries are deliberately not linked.
+                guard webdavCount == 0 else { return false }
+                webdavCount += 1
+                return true
             default:
                 return false
             }
@@ -528,12 +545,13 @@ public actor SpiceSession {
                     case .smartcard: SmartcardChannel.capabilities
                     case .playback: PlaybackChannel.capabilities(opus: audioCaps.opusDecode)
                     case .record: RecordChannel.capabilities(opus: audioCaps.opusEncode)
+                    case .webdav: WebDAVChannel.capabilities
                     default: CursorChannel.capabilities
                     }
                     group.addTask {
                         do {
                             return try await opener.open(type: type, id: entry.id, connectionID: sessionID, channelCaps: caps)
-                        } catch where [ChannelType.usbredir, .smartcard, .playback, .record].contains(type) {
+                        } catch where [ChannelType.usbredir, .smartcard, .playback, .record, .webdav].contains(type) {
                             await opener.synchronization.unavailable(.init(type: type, id: entry.id))
                             return nil  // optional devices must not end the session
                         }
@@ -543,12 +561,12 @@ public actor SpiceSession {
                 // to arrive as main:0 in optimized builds).
                 for try await connection in group {
                     guard let connection else {
-                        log.info("an optional channel (USB slot or smartcard) could not be opened")
+                        log.info("an optional channel (USB slot, smartcard or webdav) could not be opened")
                         continue
                     }
                     log.info("\(connection.type):\(connection.id) ready")
                     if state == .connecting {
-                        attach(connection.type, id: connection.id, connection)
+                        await attach(connection.type, id: connection.id, connection)
                     } else {
                         await connection.close()
                     }
@@ -567,9 +585,16 @@ public actor SpiceSession {
         log.info("session connected; \(usbSlots.count) USB slot(s)")
         eventSink.yield(.usbSlots(usbSlots.count))
         eventSink.yield(.smartcardAvailable(smartcard != nil))
+        if folderSharing.channel == nil {
+            // No usable webdav channel: make the initial state explicit for the app.
+            folderSharing.availability = false
+            folderSharing.state = .unavailable
+            folderSharingSink.yield(.availability(false))
+            folderSharingSink.yield(.state(.unavailable))
+        }
     }
 
-    private func attach(_ type: ChannelType, id: UInt8, _ connection: ChannelConnection) {
+    private func attach(_ type: ChannelType, id: UInt8, _ connection: ChannelConnection) async {
         switch type {
         case .usbredir:
             let channel = USBRedirChannel(slot: Int(id), connection: connection, events: usbSink)
@@ -600,6 +625,33 @@ public actor SpiceSession {
                     await self?.optionalChannelClosed(smartcard: channel)
                     throw error
                 }
+            }
+        case .webdav:
+            let (channelEvents, channelSink) = AsyncStream<WebDAVChannelEvent>.makeStream(
+                bufferingPolicy: .unbounded)
+            let channel = WebDAVChannel(id: id, connection: connection, events: channelSink)
+            folderSharing.channel = channel
+            folderSharing.availability = true
+            folderSharing.state = .waitingForGuest
+            tasks.append(Task { [weak self] in
+                for await event in channelEvents {
+                    await self?.handleWebDAVChannelEvent(event)
+                }
+            })
+            folderSharingSink.yield(.availability(true))
+            folderSharingSink.yield(.state(.waitingForGuest))
+            spawn("webdav", critical: false, connection: connection) { [weak self] in
+                do {
+                    try await channel.run()
+                } catch {
+                    await self?.optionalChannelClosed(webdav: channel)
+                    throw error
+                }
+            }
+            // A folder selected before the channel list arrived is applied now.
+            if let pending = folderSharing.pending {
+                folderSharing.pending = nil
+                await channel.setRoot(pending.root, policy: pending.policy)
             }
         case .display where id == 0:
             let supportsMonitors = connection.serverCaps.contains(DisplayCapability.monitorsConfig.rawValue)
@@ -662,7 +714,8 @@ public actor SpiceSession {
 
     /// A USB slot or the smartcard channel ended while the session goes on: the channel
     /// already released its device/card; drop it and tell the UI.
-    private func optionalChannelClosed(usbSlot: USBRedirChannel? = nil, smartcard closedCard: SmartcardChannel? = nil) {
+    private func optionalChannelClosed(usbSlot: USBRedirChannel? = nil, smartcard closedCard: SmartcardChannel? = nil,
+                                       webdav closedWebDAV: WebDAVChannel? = nil) {
         guard state == .connected || state == .connecting else { return }
         if let usbSlot, let index = usbSlots.firstIndex(where: { $0 === usbSlot }) {
             usbSlots.remove(at: index)
@@ -671,6 +724,39 @@ public actor SpiceSession {
         if let closedCard, smartcard === closedCard {
             smartcard = nil
             eventSink.yield(.smartcardAvailable(false))
+        }
+        if let closedWebDAV, folderSharing.channel === closedWebDAV {
+            folderSharing.channel = nil
+            folderSharing.availability = false
+            folderSharing.state = .unavailable
+            folderSharing.pending = nil
+            folderSharingSink.yield(.availability(false))
+            folderSharingSink.yield(.state(.unavailable))
+        }
+    }
+
+    private func handleWebDAVChannelEvent(_ event: WebDAVChannelEvent) {
+        // Teardown publishes the terminal `.closed` state; a forwarding task may still
+        // drain buffered channel events (cancellation does not interrupt an AsyncStream
+        // iterator), so late events must not resurrect a state.
+        guard folderSharing.state != .closed else { return }
+        switch event {
+        case .state(let state):
+            switch state {
+            case .waitingForGuest:
+                folderSharing.state = .waitingForGuest
+            case .ready:
+                folderSharing.state = .ready
+            case .closed:
+                folderSharing.availability = false
+                folderSharing.state = .unavailable
+                folderSharingSink.yield(.availability(false))
+            }
+            folderSharingSink.yield(.state(folderSharing.state))
+        case .clientCount(let count):
+            folderSharingSink.yield(.clientCount(count))
+        case .error(let message):
+            folderSharingSink.yield(.error(message))
         }
     }
 
@@ -703,6 +789,7 @@ public actor SpiceSession {
             { [cursor] in await cursor?.close() },
             { [usbSlots] in for slot in usbSlots { await slot.close() } },
             { [smartcard] in await smartcard?.close() },
+            { [folderSharing] in await folderSharing.channel?.close() },
             { [playback, record] in
                 await playback?.close()
                 await record?.close()
@@ -711,6 +798,13 @@ public actor SpiceSession {
         for close in channels { await close() }
         for task in tasks { task.cancel() }
         tasks.removeAll()
+        folderSharing.channel = nil
+        folderSharing.pending = nil
+        folderSharing.availability = false
+        folderSharing.state = .closed
+        folderSharingSink.yield(.availability(false))
+        folderSharingSink.yield(.state(.closed))
+        folderSharingSink.finish()
         inputSink.finish()
         displaySink.finish()
         secondaryDisplaySink.finish()
