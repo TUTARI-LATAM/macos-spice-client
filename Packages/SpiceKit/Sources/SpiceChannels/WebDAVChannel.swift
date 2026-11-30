@@ -73,6 +73,13 @@ public actor WebDAVChannel {
     private let connection: ChannelConnection
     private let events: AsyncStream<WebDAVChannelEvent>.Continuation
     private let log = ChannelLogger(category: "webdav")
+    /// How often idle/head deadlines are enforced while the guest is silent.
+    /// `WebDAVServerCore` only sweeps when it receives bytes, so a connection whose
+    /// guest stopped sending would otherwise never time out.
+    static let defaultTimeoutSweepInterval: Duration = .seconds(5)
+    private let timeoutSweepInterval: Duration
+    /// Creates the per-folder engine. Injectable so tests can drive its clock.
+    private let serverFactory: @Sendable (URL, SharedFolderPolicy) -> WebDAVServerCore
 
     private var decoder = WebDAVMuxDecoder()
     private var server: WebDAVServerCore?
@@ -96,12 +103,26 @@ public actor WebDAVChannel {
     private var outboundBytesByClient: [Int64: Int] = [:]
     private var writerTask: Task<Void, Never>?
     private var writerWaiter: CheckedContinuation<Void, Never>?
+    private var timeoutTask: Task<Void, Never>?
 
     public init(id: UInt8, connection: ChannelConnection,
                 events: AsyncStream<WebDAVChannelEvent>.Continuation) {
+        self.init(id: id, connection: connection, events: events,
+                  timeoutSweepInterval: Self.defaultTimeoutSweepInterval,
+                  serverFactory: { WebDAVServerCore(root: $0, policy: $1) })
+    }
+
+    /// Internal seam for deterministic timeout tests; the production initializer
+    /// above always uses the real clock and the default interval.
+    init(id: UInt8, connection: ChannelConnection,
+         events: AsyncStream<WebDAVChannelEvent>.Continuation,
+         timeoutSweepInterval: Duration,
+         serverFactory: @escaping @Sendable (URL, SharedFolderPolicy) -> WebDAVServerCore) {
         self.id = id
         self.connection = connection
         self.events = events
+        self.timeoutSweepInterval = timeoutSweepInterval
+        self.serverFactory = serverFactory
     }
 
     // MARK: - Observable state
@@ -125,6 +146,7 @@ public actor WebDAVChannel {
     /// the rest of the session keeps running.
     public func run() async throws {
         ensureWriter()
+        ensureTimeoutMonitor()
         do {
             try await receiveLoop()
         } catch {
@@ -153,7 +175,7 @@ public actor WebDAVChannel {
         }
         await dropClients(sendEOF: true)
         if let server { await server.shutdown() }
-        server = WebDAVServerCore(root: root, policy: policy)
+        server = serverFactory(root, policy)
         currentRoot = root
         currentPolicy = policy
         log.info("webdav: shared folder configured (policy write=\(policy.allowsGuestWrite))")
@@ -440,6 +462,33 @@ public actor WebDAVChannel {
         }
     }
 
+    /// Enforces the engine's idle/head deadlines even while no guest bytes arrive.
+    /// The engine sweeps on `receive` as well, but a guest that opens connections and
+    /// then goes silent would never trigger that path.
+    private func ensureTimeoutMonitor() {
+        guard timeoutTask == nil, !closed else { return }
+        let interval = timeoutSweepInterval
+        timeoutTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: interval)
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                await self.enforceTimeouts()
+            }
+        }
+    }
+
+    private func enforceTimeouts() async {
+        guard !closed, let server else { return }
+        let outputs = await server.sweepTimeouts()
+        guard !closed, !outputs.isEmpty else { return }
+        _ = await enqueueOutputs(outputs)
+    }
+
+
     private func writeLoop() async {
         while true {
             if closed {
@@ -557,6 +606,8 @@ public actor WebDAVChannel {
         needsDrain.removeAll()
         writerTask?.cancel()
         writerTask = nil
+        timeoutTask?.cancel()
+        timeoutTask = nil
         activeClients.removeAll()
         decoder.reset()
         if let server { await server.shutdown() }

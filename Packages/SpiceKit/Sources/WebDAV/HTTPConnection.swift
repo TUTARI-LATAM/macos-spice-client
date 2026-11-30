@@ -63,6 +63,12 @@ final class HTTPConnection {
     /// slowloris/head deadline by the engine. `nil` when no partial head exists.
     private(set) var headDeadlineStart: Date?
     private(set) var lastInputAt: Date?
+    /// Last time either request bytes arrived or response bytes were handed out.
+    /// Used by the engine to time out a request that makes no progress at all
+    /// (a stalled PUT body or a guest that stopped reading a large GET would
+    /// otherwise hold a client slot, a file descriptor and possibly a temp file
+    /// forever: neither the head nor the keep-alive idle deadline applies).
+    private(set) var lastProgressAt: Date?
 
     init(clientID: Int64, limits: HTTPLimits, delegate: any HTTPConnectionDelegate) {
         self.clientID = clientID
@@ -91,6 +97,13 @@ final class HTTPConnection {
 
     var hasInFlightRequest: Bool { pendingResponse != nil }
 
+    /// A request is being received or answered right now.
+    var hasRequestInFlight: Bool {
+        if pendingResponse != nil { return true }
+        if case .body = phase { return true }
+        return false
+    }
+
     // MARK: - Input
 
     /// Feeds wire bytes. Never throws: protocol errors are answered with a
@@ -98,6 +111,7 @@ final class HTTPConnection {
     func receive(_ bytes: [UInt8], now: Date = Date()) {
         guard !closed else { return }
         lastInputAt = now
+        if !bytes.isEmpty { lastProgressAt = now }
         // A single feed is bounded by the caller (one SPICE message). Body bytes
         // are consumed by the parser below; only unparsed (pipelined) bytes are
         // subject to the input-buffer cap.
@@ -436,7 +450,8 @@ final class HTTPConnection {
     /// Hand the channel at most `totalByteLimit` bytes as ≤64 KiB chunks.
     /// Must be called until it returns no chunks and `isFinished`.
     func drainOutput(maxChunkBytes: Int = HTTPConnection.maxOutputChunkBytes,
-                     totalByteLimit: Int = HTTPConnection.maxOutputBufferBytes) -> [[UInt8]] {
+                     totalByteLimit: Int = HTTPConnection.maxOutputBufferBytes,
+                     now: Date = Date()) -> [[UInt8]] {
         var chunks: [[UInt8]] = []
         var produced = 0
         while !output.isEmpty, produced < totalByteLimit {
@@ -445,6 +460,7 @@ final class HTTPConnection {
             output.removeFirst(count)
             produced += count
         }
+        if !chunks.isEmpty { lastProgressAt = now }
         if let pending = pendingResponse, !pending.bodyDone, output.count < Self.maxOutputBufferBytes {
             refillResponseBody()
             completeResponseIfDone()
