@@ -10,6 +10,9 @@ struct SpiceClientApp: App {
             SettingsView(settings: AppSettings.shared)
         }
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About MacOS Spice Client") { AboutWindowController.shared.show() }
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { MainWindowController.shared.showSettings() }
                     .keyboardShortcut(",")

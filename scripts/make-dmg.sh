@@ -123,6 +123,10 @@ fi
 
 [[ -d "$APP_PATH" ]] || die "app bundle not found at '$APP_PATH'"
 APP_PATH="$(cd "$(dirname "$APP_PATH")" && pwd)/$(basename "$APP_PATH")"
+# The About panel reads this value. Never ship a DMG whose app bundle disagrees with the
+# name/version of the artifact (the historical 0.1/0.5 mismatch).
+BUILT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist" 2>/dev/null || true)"
+[[ "$BUILT_VERSION" == "$VERSION" ]] || die "app bundle version '$BUILT_VERSION' does not match requested '$VERSION'"
 APP_BASENAME="$(basename "$APP_PATH")"
 [[ "$APP_BASENAME" == *.app ]] || die "'$APP_PATH' is not an .app bundle"
 
