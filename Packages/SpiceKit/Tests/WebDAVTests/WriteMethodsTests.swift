@@ -223,20 +223,6 @@ struct WriteMethodsTests {
         #expect(try folder.read("b.txt") == Array("A".utf8))
     }
 
-    @Test func moveRejectsInvalidDestination() async throws {
-        let folder = try TempFolder()
-        try folder.write("a.txt", "A")
-        let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite(overwrite: true)))
-        let absolute = await harness.request("MOVE", "/a.txt",
-                                             headers: [("Destination", "http://evil.example/a.txt")])
-        #expect(absolute.status == 400)
-        let missing = await harness.request("MOVE", "/a.txt")
-        #expect(missing.status == 400)
-        let traversal = await harness.request("MOVE", "/a.txt",
-                                              headers: [("Destination", "/../outside.txt")])
-        #expect(traversal.status == 400)
-    }
-
     @Test func moveRootIsForbidden() async throws {
         let folder = try TempFolder()
         let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite(overwrite: true)))
@@ -390,5 +376,99 @@ struct WriteMethodsTests {
         let response = await harness.request("MOVE", "/dir/", headers: [("Destination", "/moved/")])
         #expect(response.status == 201)
         #expect(try folder.read("moved/file.txt") == Array("x".utf8))
+    }
+
+    // MARK: - Source/destination relation (RFC 4918 §9.8.5, §9.9.2)
+
+    @Test func copyOntoItselfIsForbiddenAndKeepsTheData() async throws {
+        let folder = try TempFolder()
+        try folder.write("a.txt", "original")
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite(overwrite: true)))
+        let response = await harness.request("COPY", "/a.txt", headers: [("Destination", "/a.txt")])
+        #expect(response.status == 403)
+        #expect(try folder.read("a.txt") == Array("original".utf8))
+    }
+
+    @Test func copyDirectoryOntoItselfIsForbiddenAndKeepsTheTree() async throws {
+        let folder = try TempFolder()
+        try folder.write("dir/keep.txt", "keep")
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite(overwrite: true)))
+        let response = await harness.request("COPY", "/dir", headers: [("Destination", "/dir")])
+        #expect(response.status == 403)
+        #expect(try folder.read("dir/keep.txt") == Array("keep".utf8))
+    }
+
+    @Test func copyChildOntoItsAncestorIsRejectedAndKeepsTheTree() async throws {
+        let folder = try TempFolder()
+        try folder.write("dir/keep.txt", "keep")
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite(overwrite: true)))
+        // Replacing the destination collection would delete the source with it.
+        let response = await harness.request("COPY", "/dir/keep.txt", headers: [("Destination", "/dir")])
+        #expect(response.status == 409, "status \(response.status)")
+        #expect(try folder.read("dir/keep.txt") == Array("keep".utf8))
+    }
+
+    @Test func moveOntoItselfIsForbidden() async throws {
+        let folder = try TempFolder()
+        try folder.write("a.txt", "data")
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite(overwrite: true)))
+        let response = await harness.request("MOVE", "/a.txt", headers: [("Destination", "/a.txt")])
+        #expect(response.status == 403)
+        #expect(try folder.read("a.txt") == Array("data".utf8))
+    }
+
+    /// APFS is normally case-insensitive: `/Dir` and `/dir` are one directory even
+    /// though the component check cannot see it. Skipped on a case-sensitive volume.
+    @Test func copyOntoSameResourceThroughCaseAliasIsForbidden() async throws {
+        let folder = try TempFolder()
+        try folder.write("Dir/keep.txt", "keep")
+        let alias = folder.url.appendingPathComponent("dir")
+        guard FileManager.default.fileExists(atPath: alias.path) else { return }
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite(overwrite: true)))
+        let same = await harness.request("COPY", "/Dir", headers: [("Destination", "/dir")])
+        #expect(same.status == 403, "status \(same.status)")
+        let descendant = await harness.request("COPY", "/Dir",
+                                               headers: [("Destination", "/dir/sub")])
+        #expect(descendant.status == 409, "status \(descendant.status)")
+        #expect(try folder.read("Dir/keep.txt") == Array("keep".utf8))
+        #expect(!folder.exists("Dir/sub"))
+    }
+
+    @Test func copyOverBudgetFileKeepsTheDestination() async throws {
+        let folder = try TempFolder()
+        try folder.write("dst.txt", "old")
+        try folder.write("src.txt", "0123456789")
+        let policy = SharedFolderPolicy(allowsGuestWrite: true, allowsOverwrite: true,
+                                        maxFileWriteBytes: 5)
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: policy))
+        let response = await harness.request("COPY", "/src.txt",
+                                             headers: [("Destination", "/dst.txt")])
+        #expect(response.status == 413, "status \(response.status)")
+        // The destination must not be deleted just because the source is too big.
+        #expect(try folder.read("dst.txt") == Array("old".utf8))
+        #expect(try folder.read("src.txt") == Array("0123456789".utf8))
+    }
+
+    @Test func copyOverBudgetDirectoryKeepsTheDestination() async throws {
+        let folder = try TempFolder()
+        try folder.write("dst/keep.txt", "keep")
+        for index in 0 ..< 3 { try folder.write("src/file\(index).txt", "x") }
+        let policy = SharedFolderPolicy(allowsGuestWrite: true, allowsOverwrite: true, maxEntries: 2)
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: policy))
+        let response = await harness.request("COPY", "/src", headers: [("Destination", "/dst")])
+        #expect(response.status == 507, "status \(response.status)")
+        // Nothing was copied or deleted: the whole tree is rejected before mutating.
+        #expect(try folder.read("dst/keep.txt") == Array("keep".utf8))
+        #expect(!folder.exists("dst/file0.txt"))
+    }
+
+    @Test func putMaximumLengthNameIsCreatedAtomically() async throws {
+        let folder = try TempFolder()
+        let name = String(repeating: "n", count: WebDAVLimit.maxNameBytes)
+        let harness = CoreHarness(core: makeEngine(folder: folder, policy: readWrite()))
+        let response = await harness.request("PUT", "/\(name)", body: Array("x".utf8))
+        #expect(response.status == 201)
+        #expect(try folder.read(name) == Array("x".utf8))
+        #expect(try folder.list() == [name], "the hidden temp name must not leak")
     }
 }

@@ -295,6 +295,8 @@ extension SharedDirectory {
         }
         guard (sourceInfo.st_mode & S_IFMT) != S_IFLNK else { throw SharedDirectoryError.forbidden }
 
+        try rejectSelfReferentialOperation(from: from, to: to)
+
         var destinationInfo = stat()
         let destinationExists = destinationName.withCString {
             fstatat(destinationParent, $0, &destinationInfo, AT_SYMLINK_NOFOLLOW)
@@ -334,6 +336,7 @@ extension SharedDirectory {
         guard !isDescendant(to, of: from) else { throw SharedDirectoryError.conflict }
 
         let sourceEntry = try entry(from)
+        try rejectSelfReferentialOperation(from: from, to: to)
         let destinationParent: Int32
         do {
             destinationParent = try openDirectory(Array(to.components.dropLast()))
@@ -349,6 +352,31 @@ extension SharedDirectory {
         } == 0
         if destinationExists {
             if !overwriteAllowed { throw SharedDirectoryError.destinationExists }
+        }
+
+        // Validate the whole source against the entry/byte/file budgets *before*
+        // mutating anything. Without this, an over-budget tree was copied until the
+        // limit was hit and the partial files stayed behind uncounted (session
+        // quota bypass, and an overwritten destination was already deleted).
+        let plannedBytes = try validateCopySource(
+            from: from,
+            to: to,
+            sourceEntry: sourceEntry,
+            depth: depth,
+            maxEntries: maxEntries,
+            maxBytes: maxBytes,
+            maxFileWriteBytes: maxFileWriteBytes
+        )
+        // Refuse up front when the copy cannot fit on the volume. The per-file check
+        // in copyRegularFile stays as the mid-copy guard, but by then the destination
+        // is already gone.
+        if let available = Self.availableSpace(destinationParent),
+           Int64(plannedBytes) > available - freeSpaceReserveBytes
+        {
+            throw SharedDirectoryError.insufficientSpace
+        }
+
+        if destinationExists {
             try remove(to, maxEntries: maxEntries, maxDepth: maxDepth)
         }
 
@@ -392,6 +420,99 @@ extension SharedDirectory {
             context.entriesCreated += 1
         }
         return SharedCopyResult(bytesCopied: context.bytesCopied, entriesCreated: context.entriesCreated)
+    }
+
+    /// Read-only pre-scan mirroring what `copyContents`/`copyRegularFile` will
+    /// create. It counts every directory entry (symlinks included, as the copier
+    /// does), recurses only as deep as requested, checks each file size and the
+    /// total copied bytes. Runs before the destination is touched, so an
+    /// over-budget COPY cannot delete the destination or leave uncounted files.
+    private func validateCopySource(
+        from: WebDAVPath,
+        to: WebDAVPath,
+        sourceEntry: SharedEntry,
+        depth: SharedCopyDepth,
+        maxEntries: Int,
+        maxBytes: Int,
+        maxFileWriteBytes: Int
+    ) throws -> Int {
+        var remainingEntries = maxEntries - 1  // the destination collection/file itself
+        guard remainingEntries >= 0 else { throw SharedDirectoryError.entryLimit }
+        var remainingBytes = maxBytes
+        if sourceEntry.isDirectory {
+            guard depth.recursionLevels > 0 else { return 0 }
+            try validateCopyContents(
+                source: from,
+                destinationDepth: to.components.count,
+                remainingLevels: depth.recursionLevels,
+                maxFileWriteBytes: maxFileWriteBytes,
+                remainingEntries: &remainingEntries,
+                remainingBytes: &remainingBytes
+            )
+            return maxBytes - remainingBytes
+        } else {
+            let size = sourceEntry.size
+            guard size >= 0 else { throw SharedDirectoryError.io(EIO) }
+            guard size <= Int64(maxFileWriteBytes) else { throw SharedDirectoryError.fileTooLarge }
+            guard size <= Int64(remainingBytes) else { throw SharedDirectoryError.quotaExceeded }
+            return Int(size)
+        }
+    }
+
+    private func validateCopyContents(
+        source: WebDAVPath,
+        destinationDepth: Int,
+        remainingLevels: Int,
+        maxFileWriteBytes: Int,
+        remainingEntries: inout Int,
+        remainingBytes: inout Int
+    ) throws {
+        let directoryFD = try openDirectory(source.components)
+        guard let stream = fdopendir(directoryFD) else {
+            let code = errno
+            Darwin.close(directoryFD)
+            throw POSIXFile.error(code)
+        }
+        let dirFD = dirfd(stream)
+        do {
+            while let pointer = readdir(stream) {
+                guard let name = Self.direntName(pointer), name != ".", name != ".." else { continue }
+                remainingEntries -= 1
+                if remainingEntries < 0 { throw SharedDirectoryError.entryLimit }
+                guard destinationDepth + 1 <= WebDAVLimit.maxDepth else {
+                    throw SharedDirectoryError.depthLimit
+                }
+                var info = stat()
+                guard name.withCString({ fstatat(dirFD, $0, &info, AT_SYMLINK_NOFOLLOW) }) == 0 else {
+                    continue
+                }
+                let type = info.st_mode & S_IFMT
+                if type == S_IFLNK {
+                    continue  // skipped by the real pass as well
+                } else if type == S_IFDIR {
+                    if remainingLevels > 1 {
+                        try validateCopyContents(
+                            source: WebDAVPath(components: source.components + [name], trailingSlash: true),
+                            destinationDepth: destinationDepth + 1,
+                            remainingLevels: remainingLevels - 1,
+                            maxFileWriteBytes: maxFileWriteBytes,
+                            remainingEntries: &remainingEntries,
+                            remainingBytes: &remainingBytes
+                        )
+                    }
+                } else if type == S_IFREG {
+                    let size = info.st_size
+                    guard size >= 0 else { throw SharedDirectoryError.io(EIO) }
+                    guard size <= Int64(maxFileWriteBytes) else { throw SharedDirectoryError.fileTooLarge }
+                    guard size <= Int64(remainingBytes) else { throw SharedDirectoryError.quotaExceeded }
+                    remainingBytes -= Int(size)
+                }
+            }
+        } catch {
+            closedir(stream)
+            throw error
+        }
+        closedir(stream)
     }
 
     private func copyContents(
@@ -546,6 +667,42 @@ extension SharedDirectory {
             return false
         }
         return true
+    }
+
+    /// Rejects COPY/MOVE whose destination is the source itself or lies inside the
+    /// source's tree, or (when it exists) contains the source.
+    ///
+    /// The component comparison above cannot see filesystem aliases: APFS is
+    /// normally case-insensitive and normalization-insensitive, so `/Dir`, `/dir`
+    /// and a differently normalized spelling can be the same directory. COPY with
+    /// `Overwrite: T` deletes the destination before copying, so an alias would
+    /// delete the source and then report 404 or even 204 after destroying data.
+    /// RFC 4918 §9.8.5/§9.9.2 require 403 when source and destination are the same
+    /// resource; containment keeps the existing 409.
+    private func rejectSelfReferentialOperation(from: WebDAVPath, to: WebDAVPath) throws {
+        guard let source = identity(of: from) else { return }
+        let destination = identity(of: to)
+        if destination == source { throw SharedDirectoryError.forbidden }
+        if containsIdentity(source, amongAncestorsOf: to) {
+            throw SharedDirectoryError.conflict
+        }
+        if let destination, containsIdentity(destination, amongAncestorsOf: from) {
+            throw SharedDirectoryError.conflict
+        }
+    }
+
+    /// True when `identity` is the root or one of the directory ancestors of `path`,
+    /// i.e. `path` is inside that resource's tree.
+    private func containsIdentity(_ identity: FileIdentity, amongAncestorsOf path: WebDAVPath) -> Bool {
+        if self.identity(of: WebDAVPath(components: [], trailingSlash: true)) == identity { return true }
+        var components: [String] = []
+        for component in path.components.dropLast() {
+            components.append(component)
+            if self.identity(of: WebDAVPath(components: components, trailingSlash: true)) == identity {
+                return true
+            }
+        }
+        return false
     }
 }
 
