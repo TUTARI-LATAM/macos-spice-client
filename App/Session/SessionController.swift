@@ -140,7 +140,10 @@ final class SessionController: RemoteDisplayViewDelegate {
         displayView?.delegate = self
         displayView?.setAccessibilityLabel(String(localized: "Screen of \(profile.displayTitle)"))
         if let displayView { displays = SessionDisplays(owner: self, primary: displayView, settings: settings) }
-        if displayView == nil { phase = .ended(String(localized: "Metal is not available on this Mac.")) }
+        if displayView == nil {
+            phase = .ended(String(localized: "Metal is not available on this Mac."))
+            folderShare.releaseAfterSessionEnd()
+        }
         clipboard.isWindowActive = { [weak self] in
             guard let self, NSApp.isActive else { return false }
             return self.window?.isKeyWindow == true || self.displays?.windows.values.contains { $0.window.isKeyWindow } == true
@@ -238,6 +241,13 @@ final class SessionController: RemoteDisplayViewDelegate {
         resizeTask?.cancel()
     }
 
+    /// Terminal end: this controller will never be replaced, so the shared folder
+    /// and its security scope must not be kept for a reconnect handoff.
+    private func endForGood(_ message: String?) {
+        phase = .ended(message)
+        folderShare.releaseAfterSessionEnd()
+    }
+
     // MARK: Reconnect (M8)
 
     /// The session can be reconnected without the user fetching a new connection file:
@@ -269,7 +279,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         lastFailureMessage = failure?.message
         endKind = Self.kind(of: failure)
         guard let failure else {
-            phase = .ended(nil)
+            endForGood(nil)
             return
         }
         let wasConnected = connectedAt != nil
@@ -288,7 +298,7 @@ final class SessionController: RemoteDisplayViewDelegate {
             if wasConnected { announce(String(localized: "Connection to \(title) lost. Reconnecting.")) }
             scheduleReconnect(attempt: attempt, carry: currentCarryOver())
         } else {
-            phase = .ended(failure.message)
+            endForGood(failure.message)
             announce(String(localized: "Connection to \(title) ended. \(failure.message)"))
         }
     }
@@ -358,12 +368,12 @@ final class SessionController: RemoteDisplayViewDelegate {
             Task { await session.disconnect() }
         }
         if reconnect != nil, connectedAt == nil { endKind = .networkLost }
-        phase = .ended(lastFailureMessage ?? reconnect?.lastFailure)
+        endForGood(lastFailureMessage ?? reconnect?.lastFailure)
     }
 
     private func attemptReconnect(attempt: Int, carry: SessionCarryOver, automatic: Bool = false) async {
         guard !Task.isCancelled, !isStopped else { return }
-        if automatic, !settings.reconnectAutomatically { phase = .ended(lastFailureMessage); return }
+        if automatic, !settings.reconnectAutomatically { endForGood(lastFailureMessage); return }
         phase = .reconnecting(ReconnectProgress(attempt: attempt, maxAttempts: maxReconnectAttempts))
         let next: ConnectionProfile
         do {
@@ -386,7 +396,7 @@ final class SessionController: RemoteDisplayViewDelegate {
             }
         } catch ProxmoxStore.ReconnectError.notRunning(let status) {
             endKind = .vmNotRunning
-            phase = .ended(status == "paused"
+            endForGood(status == "paused"
                 ? String(localized: "The virtual machine is paused.")
                 : String(localized: "The virtual machine isn’t running."))
             return
@@ -400,12 +410,12 @@ final class SessionController: RemoteDisplayViewDelegate {
                 scheduleReconnect(attempt: attempt + 1, carry: carry)
             } else {
                 if case .ravada = origin { endKind = .failed } else { endKind = .networkLost }
-                phase = .ended(message)
+                endForGood(message)
             }
             return
         }
         guard !Task.isCancelled, !isStopped else { return }
-        if automatic, !settings.reconnectAutomatically { phase = .ended(lastFailureMessage); return }
+        if automatic, !settings.reconnectAutomatically { endForGood(lastFailureMessage); return }
         // Every reconnect branch is subject to the same rule: the Ravada one above keeps its
         // own error category, and the fresh-ticket / reusable-profile profiles are checked
         // here before anything is handed to `replace`.
@@ -433,7 +443,7 @@ final class SessionController: RemoteDisplayViewDelegate {
         let message = failure.errorDescription ?? String(localized: "The session was not reconnected.")
         lastFailureMessage = message
         endKind = .failed
-        phase = .ended(message)
+        endForGood(message)
         announce(String(localized: "Connection to \(title) ended. \(message)"))
         return false
     }

@@ -301,7 +301,10 @@ struct FolderShareControllerTests {
 
     // MARK: Session end
 
-    @Test func sessionCloseReleasesTheScopeAndResets() async throws {
+    /// The session-end event must not release the scope: the reconnect decision
+    /// happens after the old session's events finish, so the replacement controller
+    /// still needs to adopt it. The terminal path releases exactly once.
+    @Test func sessionCloseHoldsTheScopeUntilTheEndIsFinal() async throws {
         let session = FakeFolderSession()
         let access = ScopeLedger()
         let folder = URL(fileURLWithPath: "/private/tmp/folder-share-tests/Closing")
@@ -313,14 +316,55 @@ struct FolderShareControllerTests {
 
         await session.emit(.state(.closed))
         try await waitUntil { controller.state == .closed }
+        #expect(controller.selectedFolder == canonical(folder),
+                "the end-of-session hold keeps the selection for a reconnect handoff")
+        #expect(access.stopped.isEmpty, "closing the session alone must not release the scope")
+        #expect(await session.setCallsSnapshot().count == callsBefore, "Closing must not re-apply the folder")
+
+        controller.releaseAfterSessionEnd()
         try await waitUntil { access.stopped == [canonical(folder)] }
         #expect(controller.selectedFolder == nil)
-        #expect(await session.setCallsSnapshot().count == callsBefore, "Closing must not re-apply the folder")
+        #expect(await session.clearCount() == 1)
 
         // The window-close stop path must not release the same scope again.
         controller.stop()
         #expect(await session.clearCount() == 1)
         #expect(access.stopped == [canonical(folder)])
+    }
+
+    /// Regression for the automatic-reconnect order: the folder-sharing stream ends
+    /// (and used to release the scope) before the reconnect delay elapses, so the
+    /// handoff must survive the session-less hold.
+    @Test func reconnectHandoffWorksAfterTheSessionClosedEvent() async throws {
+        let access = ScopeLedger()
+        let folder = URL(fileURLWithPath: "/private/tmp/folder-share-tests/HandoffAfterClose")
+        let firstSession = FakeFolderSession()
+        let first = makeController(session: firstSession, access: access, panel: folder)
+        first.start()
+        try await waitUntil { first.state == .ready }
+        await first.chooseFolder()
+        await first.setAllowGuestWrite(true)
+
+        await firstSession.emit(.state(.closed))
+        try await waitUntil { first.state == .closed }
+        #expect(access.stopped.isEmpty)
+
+        let handoff = try #require(first.handOffForReconnect())
+        #expect(handoff.url == canonical(folder))
+        #expect(handoff.allowGuestWrite)
+        #expect(handoff.securityScoped)
+        first.stop()
+        #expect(access.stopped.isEmpty, "the transferred scope is not released")
+
+        let secondSession = FakeFolderSession()
+        let second = makeController(session: secondSession, access: access, handoff: handoff)
+        second.start()
+        try await waitUntil { second.selectedFolder != nil }
+        try await waitUntil { second.state == .folderSelected }
+        #expect(await secondSession.setCallsSnapshot().last?.policy
+                == SharedFolderPolicy(allowsGuestWrite: true, allowsOverwrite: true))
+        second.stop()
+        try await waitUntil { access.stopped == [canonical(folder)] }
     }
 
     @Test func eventsAfterStopAreIgnored() async throws {
@@ -381,6 +425,16 @@ struct FolderShareControllerTests {
         #expect(waiting.isEnabled)
         #expect(waiting.statusText == "Waiting for spice-webdavd in the guest")
         #expect(waiting.canChooseFolder)
+
+        // A selected folder is kept while the channel is unavailable (for a
+        // reconnect handoff), but the menu must not claim it is currently shared.
+        let heldFolder = FolderShareMenuState(connected: true, state: .unavailable,
+                                              channelAvailable: false, hasFolder: true,
+                                              folderName: "Reports", allowGuestWrite: false,
+                                              clientCount: 0)
+        #expect(heldFolder.statusText == "Folder sharing unavailable")
+        #expect(heldFolder.availabilityNote != nil)
+        #expect(heldFolder.canStopSharing)
     }
 
     @Test func menuStateShowsSharedFolderPolicyAndConnections() throws {
