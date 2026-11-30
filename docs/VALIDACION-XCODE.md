@@ -220,7 +220,7 @@ Resultado:
 
 ```text
 MacOS-Spice-Client-0.6.0.dmg
-SHA-256: 68f0e244aad70b031c781029acf64f3b2512dbfb49a5483e1a19eacdba63ed55
+SHA-256: ac01ed3f5fd98be838161d5e19a85dd2deaf67befe0d55d7e583c451df17b411
 archs: x86_64 arm64
 ```
 

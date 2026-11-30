@@ -63,7 +63,7 @@ struct AboutView: View {
                     NSWorkspace.shared.open(URL(string: "https://github.com/TUTARI-LATAM/macos-spice-client/tree/main/docs")!)
                 }
             }
-            Button("Close") { NSApp.keyWindow?.close() }
+            Button("Close") { AboutWindowController.shared.close() }
                 .keyboardShortcut(.defaultAction)
         }
         .padding(24)
