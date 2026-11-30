@@ -23,6 +23,9 @@ let package = Package(
         .target(name: "VVFile", dependencies: ["USBRedirWire"], swiftSettings: strictSettings),
         .target(name: "SpiceWire", swiftSettings: strictSettings),
         .target(name: "SpiceCodecs", dependencies: ["SpiceWire"], swiftSettings: strictSettings),
+        // In-process HTTP/1.1 + WebDAV engine for the SPICE webdav port channel.
+        // No listening socket: the channel feeds per-client byte streams in.
+        .target(name: "WebDAV", swiftSettings: strictSettings),
 
         // MARK: I/O and state
         .target(name: "SpiceTransport", dependencies: ["SpiceWire"], swiftSettings: strictSettings),
@@ -54,6 +57,7 @@ let package = Package(
         .testTarget(name: "USBRedirWireTests", dependencies: ["USBRedirWire"]),
         .testTarget(name: "USBEmulationTests", dependencies: ["USBEmulation", "USBRedirWire"]),
         .testTarget(name: "SpiceWireTests", dependencies: ["SpiceWire"]),
+        .testTarget(name: "WebDAVTests", dependencies: ["WebDAV"]),
         .testTarget(name: "SpiceCodecsTests", dependencies: ["SpiceCodecs", "SpiceWire"]),
         .testTarget(name: "SpiceTransportTests", dependencies: ["SpiceTransport", "SpiceWire"]),
         .testTarget(name: "SpiceKitTests", dependencies: ["SpiceKit"]),
