@@ -88,7 +88,9 @@ struct VMListView: View {
                 .accessibilityLabel(vm.status)
             VStack(alignment: .leading) {
                 Text(vm.name)
-                Text("\(vm.vmid) · \(vm.node) · \(vm.status)").font(.caption).foregroundStyle(.secondary)
+                Text(secondaryText(vm, server: server))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Spacer()
             if busy.contains(vm.id) {
@@ -96,7 +98,8 @@ struct VMListView: View {
             }
             Button(vm.isRunning ? "Connect" : vm.isPaused ? "Resume & Connect" : "Start & Connect") { connect(vm, server) }
                 .disabled(busy.contains(vm.id))
-                .accessibilityHint(Text("Opens \(vm.name) in a new window"))
+                .help("Open the SPICE console; choose VNC from the display menu")
+                .accessibilityHint(Text("Opens \(vm.name) in a new SPICE window. The display menu also opens a native VNC console."))
             Button { prepareTarget = PrepareTarget(vm: vm, server: server) } label: {
                 Image(systemName: "wrench.and.screwdriver")
                     .frame(width: 22)
@@ -107,6 +110,18 @@ struct VMListView: View {
             .accessibilityLabel(Text("Prepare \(vm.name) for SPICE folder sharing"))
             .accessibilityHint(Text("Shows the changes needed for folder sharing and the guest steps"))
             .accessibilityIdentifier("proxmoxPrepare-\(vm.id)")
+            Menu {
+                consoleItems(vm, server: server)
+            } label: {
+                Image(systemName: "display")
+                    .frame(width: 22)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(busy.contains(vm.id))
+            .help("Console: open SPICE or native VNC")
+            .accessibilityLabel(Text("Console options for \(vm.name)"))
+            .accessibilityIdentifier("proxmoxConsole-\(vm.id)")
             Menu {
                 powerItems(vm, server: server)
             } label: {
@@ -119,11 +134,46 @@ struct VMListView: View {
             .accessibilityLabel(Text("Power options for \(vm.name)"))
         }
         .contextMenu {
+            consoleItems(vm, server: server)
+            Divider()
             Button { prepareTarget = PrepareTarget(vm: vm, server: server) } label: {
                 Label("Prepare for SPICE Folder Sharing…", systemImage: "wrench.and.screwdriver")
             }
             Divider()
             powerItems(vm, server: server)
+        }
+    }
+
+    /// VM id/node/status plus the known display type and which console it favours.
+    private func secondaryText(_ vm: ProxmoxVM, server: ProxmoxServer) -> String {
+        var parts = ["\(vm.vmid)", vm.node, vm.status]
+        if let display = store.display(for: vm, on: server) {
+            parts.append(display.displayName)
+            if display.prefersVNCConsole { parts.append("VNC recommended") }
+            else if display.isSPICE { parts.append("SPICE recommended") }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Console actions for a VM. Proxmox's display adapter decides which backend is the
+    /// sensible default (QXL→SPICE, VirtIO-GPU/standard VGA/Cirrus/VMware→VNC), but both
+    /// actions stay available; the native VNC console is useful as a fallback or a
+    /// comparison even for a SPICE VM.
+    @ViewBuilder
+    private func consoleItems(_ vm: ProxmoxVM, server: ProxmoxServer) -> some View {
+        let display = store.display(for: vm, on: server)
+        Button { connect(vm, server) } label: {
+            Label(display?.isSPICE == true ? String(localized: "Open SPICE Console (recommended)")
+                                           : String(localized: "Open SPICE Console"),
+                  systemImage: "display")
+        }
+        Button { connectVNC(vm, server) } label: {
+            Label(display?.prefersVNCConsole == true ? String(localized: "Open VNC Console (recommended)")
+                                                     : String(localized: "Open VNC Console"),
+                  systemImage: "display")
+        }
+        if let display {
+            Text("Display: \(display.displayName)")
         }
     }
 
@@ -155,7 +205,9 @@ struct VMListView: View {
                     vms[server.id] = list
                     errors[server.id] = nil
                     loaded.insert(server.id)
-                    vms[server.id] = await client.withDetailedStates(list)
+                    let detailed = await client.withDetailedStates(list)
+                    vms[server.id] = detailed
+                    await store.loadDisplayTypes(for: detailed, on: server)
                 } catch {
                     errors[server.id] = (error as? any LocalizedError)?.errorDescription ?? error.localizedDescription
                     loaded.insert(server.id)
@@ -199,6 +251,23 @@ struct VMListView: View {
             defer { busy.remove(vm.id) }
             do {
                 let warnings = try await store.connect(to: vm, on: server)
+                configNotice = warnings.isEmpty ? nil : ConfigNotice(vmName: vm.name, warnings: warnings)
+            } catch {
+                actionError = "\(vm.name): " + ((error as? any LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+            await reload()
+        }
+    }
+
+    /// Opens the native VNC console (RFB through Proxmox `vncproxy`/`vncwebsocket`).
+    /// Display warnings are filtered by the store: SPICE-only warnings do not apply.
+    private func connectVNC(_ vm: ProxmoxVM, _ server: ProxmoxServer) {
+        busy.insert(vm.id)
+        actionError = nil
+        Task {
+            defer { busy.remove(vm.id) }
+            do {
+                let warnings = try await store.openVNCConsole(vm: vm, on: server)
                 configNotice = warnings.isEmpty ? nil : ConfigNotice(vmName: vm.name, warnings: warnings)
             } catch {
                 actionError = "\(vm.name): " + ((error as? any LocalizedError)?.errorDescription ?? error.localizedDescription)

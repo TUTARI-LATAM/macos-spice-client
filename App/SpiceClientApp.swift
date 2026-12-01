@@ -107,5 +107,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DownloadWatcher.shared.stop()
         MainWindowController.shared.close()
         SessionWindowManager.shared.closeAll()
+        VNCWindowManager.shared.closeAll()
     }
 }
