@@ -45,7 +45,7 @@ let package = Package(
         .target(name: "USBEmulation", dependencies: ["USBRedirWire"], swiftSettings: strictSettings),
         .target(name: "AudioHost", swiftSettings: strictSettings),
         .target(name: "Ravada", swiftSettings: strictSettings),
-        .target(name: "Proxmox", dependencies: ["SpiceTransport", "VVFile"], swiftSettings: strictSettings),
+        .target(name: "Proxmox", dependencies: ["SpiceTransport", "VVFile", "VNC"], swiftSettings: strictSettings),
         .target(name: "SmartcardHost", dependencies: ["SpiceChannels", "USBEmulation"], swiftSettings: strictSettings),
 
         // MARK: Public façade

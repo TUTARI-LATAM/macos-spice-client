@@ -237,3 +237,18 @@ public struct ProxmoxVMConfig: Sendable, Hashable {
         }
     }
 }
+
+extension ProxmoxDisplay {
+    /// Whether the native VNC console is the recommended backend for this display type.
+    ///
+    /// Proxmox serves the QXL/SPICE display over SPICE; VirtIO-GPU/VirGL, standard VGA,
+    /// Cirrus and VMware-compatible displays are offered to `noVNC` as VNC consoles, and
+    /// `vncproxy` normally works for them. This is guidance for the VM list, not a
+    /// capability guarantee: the VNC action stays available for every display.
+    public var prefersVNCConsole: Bool {
+        switch self {
+        case .spice, .none: false
+        case .virtioGPU, .standard, .cirrus, .vmware, .other: true
+        }
+    }
+}
