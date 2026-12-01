@@ -21,7 +21,9 @@ Typical user flow: user clicks "SPICE" in the Proxmox web UI → browser downloa
 - Wrapping `spice-gtk` / GStreamer / GLib (heavy, LGPL, non-native). Reading their source as a **protocol reference** is fine — see §9 Licensing.
 - iOS/iPadOS/visionOS targets (keep `SpiceKit` platform-agnostic so this stays possible later).
 - ~~WebDAV (folder sharing), port channels in v1 — design for them, don't build them.~~ Superseded by M9: folder sharing over the SPICE WebDAV/port channel is now in scope (see §7f). USB redirection, ISO mounting and smartcard passthrough remain in scope (§7a–§7c).
-- VNC/RDP.
+- RDP. A native **VNC console MVP is now in scope** (§7g): RFB over Proxmox
+  `vncproxy`/`vncwebsocket`, used for VNC-backed displays and as a fallback/comparison for
+  QXL VMs. It is not a SPICE replacement and must not grow SPICE-only features.
 
 ---
 
@@ -35,7 +37,7 @@ Typical user flow: user clicks "SPICE" in the Proxmox web UI → browser downloa
 | Rendering | Metal via `CAMetalLayer` in a custom `NSView` (or `MTKView` if it stays simple). Shaders in `.metal` files. |
 | Video decode | VideoToolbox (H.264, H.265; VP9 via `VTRegisterSupplementalVideoDecoderIfAvailable`) → `CVPixelBuffer` → `CVMetalTextureCache` (zero-copy) |
 | Still images | Native Swift decoders for QUIC / LZ / GLZ / LZ4 / ZLIB-GLZ; ImageIO for JPEG |
-| Networking | `Network.framework` (`NWConnection`), TLS via `sec_protocol_options` |
+| Networking | `Network.framework` (`NWConnection`), TLS via `sec_protocol_options`. Exception: the VNC console uses `URLSession`/`URLSessionWebSocketTask` so it reuses the Proxmox REST client's `TrustDelegate`/TLS policy (§7g); no other channel may use URLSession. |
 | Crypto | Security.framework (`SecKeyCreateEncryptedData`, `.rsaEncryptionOAEPSHA1`) for SPICE ticket auth |
 | Audio | AVAudioEngine (playback + record); Opus via a vetted Swift/C package or raw PCM fallback |
 | Logging | `os.Logger` with subsystem `com.<org>.spiceclient`, one category per channel |
@@ -380,6 +382,46 @@ Goal: pick an `.iso` on the Mac and have it appear in the guest as a CD/DVD driv
   for the detected OS. Reconnect hands the selected folder/scope to the replacement session. Closing/stoping releases the scope; app restart requires
   choosing the folder again. Folder sharing is a live mount, not a sync/mirror and not file transfer;
   `FILE_XFER` destination notes are unchanged.
+
+## 7g. Native VNC console (MVP)
+
+- **Scope.** A native RFB 3.3/3.7/3.8 client (`Packages/SpiceKit/Sources/VNC`, product `VNC`,
+  transport-agnostic `VNCByteStream`) wired to Proxmox as an additional console: handshake,
+  VNC Authentication (type 2) and None, Raw/CopyRect display, DesktopSize, pointer/keyboard
+  and the Extended Clipboard extension (text only, ISO 8859-1 legacy fallback). No audio,
+  USB, smartcard, folder sharing, file transfer, multi-monitor, image clipboard, guest
+  resize, ZRLE/Tight, VeNCrypt/SASL or TLS-in-RFB. QXL/SPICE remains the default; VNC is
+  recommended for `virtio`, `virtio-gl`, `std`, `cirrus`, `vmware` displays and available
+  for all VMs from the VM list's display menu (**Open SPICE Console** / **Open VNC
+  Console**).
+- **Transport.** `ProxmoxClient.vncProxy(node:vmid:)` calls
+  `POST /nodes/{node}/qemu/{vmid}/vncproxy` with `websocket=1`; `ProxmoxVNCProxy` models
+  `port` (5900–5999), `ticket`, optional `password`, `cert`, `user`. Ticket/password are
+  secrets: never logged/persisted, redacted in descriptions. VNC Authentication uses the
+  response `password`, else the legacy ticket prefix before the first `:`. `VNCWebSocketStream`
+  wraps `URLSessionWebSocketTask` created from the Proxmox client's own `URLSession` (same
+  `TrustDelegate` as the REST API: macOS trust or learned cluster CA with hostname check, or
+  an explicit pinned leaf fingerprint; never `ws`, never verification off). WebSocket binary
+  frames are buffered for `readExactly` (single frame ≤ 64 MiB, buffered bytes ≤ 64 MiB),
+  writes are binary frames, and `close()` cancels the task and unblocks readers. The URL is
+  `wss://{api-host}:{api-port}/api2/json/nodes/{node}/qemu/{vmid}/vncwebsocket?port={vnc-port}&vncticket={percent-encoded ticket}`
+  with `Authorization: PVEAPIToken=…` (no cookie). Fresh ticket on every connect/reconnect.
+- **UI.** `VNCWindowController`/`VNCConsoleModel`/`VNCConsoleView`/`VNCView` in `App/VNC`:
+  Core Graphics framebuffer (opaque BGRA, dirty rects, aspect-fit, nearest-neighbour,
+  flipped view), absolute pointer mapping with button mask bits 1/2/4/8/16/64/128, wheel
+  up/down, keyboard via `VNCKeyMapping`. ⌘C/⌘V/⌘X are sent as the guest's Ctrl chords and
+  Command is never sent for them; reserved macOS chords stay local; other Command chords
+  are forwarded as Super when enabled. The toolbar has a per-window text clipboard toggle +
+  status (default `AppSettings.shareClipboard`), Reconnect and Close. Clipboard is polled
+  (~500 ms) only while the window is key; guest text is written only while key; echo loops
+  are suppressed; the window close closes the session and stops polling. Displays a
+  disconnection/error overlay with the user-facing reason.
+- **Tests.** `ProxmoxTests/ProxmoxVNCConsoleTests` (proxy parsing, URL/auth header, IPv6
+  host, WebSocket buffering/close with a fake transport), `VNCTests` (RFB core) and hosted
+  `AppIntegrationTests/VNCConsoleTests` (lifecycle, ordered input, window-key clipboard
+  gating, echo suppression, ⌘C/⌘V/⌘X keysym mapping, aspect-fit mapping).
+- **Docs.** `docs/VNC.md`, `docs/DISPLAY-OPTIONS.md`, built-in Help topic "Native VNC
+  Console", README.
 
 ## 8. Input & window behaviour
 

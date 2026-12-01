@@ -5,15 +5,16 @@
 <h1 align="center">MacOS Spice Client</h1>
 
 <p align="center">
-  A native macOS client for SPICE virtual machine consoles: Proxmox VE, QEMU/libvirt and oVirt.
+  A native macOS client for SPICE and VNC virtual machine consoles: Proxmox VE, QEMU/libvirt and oVirt.
 </p>
 
 ---
 
 MacOS Spice Client opens the virt-viewer connection files (`.vv`) that Proxmox and other
 virtualization platforms hand out and shows the virtual machine in a fast, native Mac
-window. The SPICE protocol is implemented from scratch in Swift, the screen is drawn with
-Metal, and the app runs fully sandboxed.
+window. SPICE, and the RFB/VNC console for displays that are not SPICE-backed, are
+implemented from scratch in Swift; the SPICE screen is drawn with Metal, and the app runs
+fully sandboxed.
 
 ## Features
 
@@ -22,6 +23,10 @@ Metal, and the app runs fully sandboxed.
   **SPICE** in Proxmox, or drop it on the app.
 - **Virtual Machines** window (⌘0): browse the VMs of your Proxmox servers and connect,
   start, shut down, reboot, pause or stop them, without downloading a file.
+- **Native VNC console** for every VM from the row's display menu, with SPICE or VNC marked
+  as recommended from the VM's display adapter (VNC for VirtIO-GPU/VirGL, standard VGA,
+  Cirrus and VMware-compatible displays; SPICE for QXL, with VNC still available as a
+  fallback). The VNC window has its own clipboard toggle, Reconnect and Close.
 - **Power menu** in every Proxmox session window.
 - **Prepare a VM for folder sharing** with one button in Virtual Machines: the app writes
   the Proxmox configuration (Spice Enhancements folder sharing, QXL/SPICE display, guest
@@ -76,6 +81,9 @@ Metal, and the app runs fully sandboxed.
 **Security**
 - TLS with the connection file's CA as the only trust anchor and host-subject checking;
   secure channels are never downgraded, and unencrypted connections need your confirmation.
+- The native VNC console upgrades over `wss` with the same API token and the same TLS trust
+  as the Proxmox REST API (cluster CA/hostname check or pinned leaf fingerprint); there is
+  no weaker or verification-disabled path.
 - One-time tickets stay in memory only and are wiped after use.
 - Proxmox API tokens are stored in the Keychain.
 - App Sandbox and Hardened Runtime; clipboard sharing is on by default with a prominent
@@ -151,7 +159,11 @@ was already built. The full guide (release tags, stable builds, signing) is in
 
 ## Using it with Proxmox VE
 
-1. Set the VM's **Display** to **SPICE** (Hardware › Display).
+1. Set the VM's **Display** to **SPICE** (Hardware › Display) if you want the full SPICE
+   feature set (clipboard images, audio, USB, smartcard, folder sharing, multi-monitor).
+   For a VNC-backed display (VirtIO-GPU/VirGL, standard VGA, Cirrus, VMware-compatible),
+   use **Console → Open VNC Console** in the app's Virtual Machines window. See
+   [docs/VNC.md](docs/VNC.md).
 2. Click **Console › SPICE** in the Proxmox web interface and open the downloaded file —
    the ticket inside is valid for a few seconds and only once.
 
@@ -276,6 +288,7 @@ the folder again after restarting. No login item or background service is instal
 - [Comparison with upstream SPICE and feature gaps](docs/COMPARACION-SPICE.md)
 - [WebDAV folder sharing: usage and acceptance](docs/FOLDER_SHARING.md)
 - [Proxmox display types, performance and Cmd+C/V](docs/DISPLAY-OPTIONS.md)
+- [Native VNC console: architecture, auth caveats, limits and manual testing](docs/VNC.md)
 - [WebDAV folder sharing design and security model](docs/review/05-webdav.md)
 - [Proxmox VE integration notes](docs/PROXMOX.md)
 - [Building and releasing DMGs](docs/DMG.md)
@@ -293,8 +306,8 @@ the folder again after restarting. No login item or background service is instal
 
 Choose **Help › MacOS Spice Client Help** (⌘?) or **Help** on Connections for the offline,
 searchable guide. It covers Proxmox/.vv files, keyboard and windows, clipboard/file sending,
-folder sharing, audio/devices, disc images and troubleshooting. Ravada help is hidden with
-the Ravada UI.
+the native VNC console, folder sharing, audio/devices, disc images and troubleshooting.
+Ravada help is hidden with the Ravada UI.
 Help reuses the main window.
 
 The client has substantial native SPICE coverage, but full protocol parity is not
