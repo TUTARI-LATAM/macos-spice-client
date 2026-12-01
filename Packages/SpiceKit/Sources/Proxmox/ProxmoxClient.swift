@@ -264,6 +264,114 @@ public final class ProxmoxClient: Sendable {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    // MARK: - VNC console
+
+    /// `POST /nodes/{node}/qemu/{vmid}/vncproxy` with `websocket=1`: the one-time data the
+    /// native VNC console needs (QEMU VNC port + websocket ticket + optional password).
+    ///
+    /// Requires VM.Console, like the SPICE proxy. The returned ``ProxmoxVNCProxy`` is a
+    /// secret: keep it in memory only.
+    public func vncProxy(node: String, vmid: Int) async throws(ProxmoxError) -> ProxmoxVNCProxy {
+        let node = try segment(node)
+        let data = try await request("POST", "nodes/\(node)/qemu/\(vmid)/vncproxy",
+                                     form: [("websocket", "1")])
+        guard let object = data as? [String: Any] else { throw .invalidResponse }
+        return try Self.vncProxy(from: object)
+    }
+
+    /// Parses the `vncproxy` response with the protocol's own bounds (port range, ticket
+    /// presence, bounded strings) so a hostile or broken server can't feed unbounded data
+    /// into the URL or the VNC configuration.
+    static func vncProxy(from object: [String: Any]) throws(ProxmoxError) -> ProxmoxVNCProxy {
+        let port: Int
+        if let number = object["port"] as? NSNumber {
+            port = number.intValue
+        } else if let text = object["port"] as? String, let parsed = Int(text) {
+            port = parsed
+        } else {
+            throw .invalidResponse
+        }
+        guard (5900...5999).contains(port) else { throw .invalidResponse }
+        guard let ticket = object["ticket"] as? String, !ticket.isEmpty,
+              ticket.utf8.count <= maxVNCSecretBytes else { throw .invalidResponse }
+        let password = object["password"] as? String
+        guard password == nil || password!.utf8.count <= maxVNCSecretBytes else { throw .invalidResponse }
+        let certificate = object["cert"] as? String
+        guard certificate == nil || certificate!.utf8.count <= maxVNCCertificateBytes else { throw .invalidResponse }
+        let user = object["user"] as? String
+        guard user == nil || user!.utf8.count <= maxVNCUserBytes else { throw .invalidResponse }
+        return ProxmoxVNCProxy(port: port, ticket: ticket, password: password,
+                               certificate: certificate, user: user)
+    }
+
+    /// The `wss://` request for the Proxmox `vncwebsocket` endpoint.
+    ///
+    /// The authority is the **API** host/port (`server.port`, normally 8006), not the QEMU
+    /// VNC port: Proxmox proxies the websocket on the API and forwards to QEMU's loopback
+    /// listener. `proxy.port` is the `port` query parameter. Authentication uses the same
+    /// `PVEAPIToken` header as the REST API, so no cookie or password is involved in the
+    /// upgrade.
+    public func vncWebSocketRequest(node: String, vmid: Int, proxy: ProxmoxVNCProxy)
+        throws(ProxmoxError) -> URLRequest {
+        var request = URLRequest(url: try vncWebSocketURL(node: node, vmid: vmid, proxy: proxy))
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    /// The `wss://…/api2/json/nodes/{node}/qemu/{vmid}/vncwebsocket?port=…&vncticket=…` URL.
+    public func vncWebSocketURL(node: String, vmid: Int, proxy: ProxmoxVNCProxy)
+        throws(ProxmoxError) -> URL {
+        let node = try segment(node)
+        guard (5900...5999).contains(proxy.port), !proxy.ticket.isEmpty,
+              proxy.ticket.utf8.count <= Self.maxVNCSecretBytes else { throw .invalidResponse }
+        var components = URLComponents()
+        components.scheme = "wss"
+        components.host = Self.urlHost(server.host)
+        components.port = server.port
+        components.path = "/api2/json/nodes/\(node)/qemu/\(vmid)/vncwebsocket"
+        // Build the query by hand so the ticket is percent-encoded exactly once and no
+        // `+`/`&`/`=` from the ticket can split the query. Proxmox's own noVNC client
+        // uses `encodeURIComponent`; this is the same unreserved character set.
+        components.percentEncodedQuery = "port=\(proxy.port)&vncticket=\(Self.percentEncodeVNCQueryValue(proxy.ticket))"
+        guard let url = components.url else { throw .invalidConfiguration("URL") }
+        return url
+    }
+
+    /// Wraps a WebSocket task created from this client's own `URLSession`.
+    ///
+    /// The session's `TrustDelegate` performs the upgrade's server-trust evaluation, so the
+    /// websocket inherits the same policy (macOS trust or the learned cluster CA, hostname
+    /// checked, or an explicitly pinned leaf fingerprint) as every REST call. There is no
+    /// code path that disables verification.
+    public func makeVNCWebSocketStream(node: String, vmid: Int, proxy: ProxmoxVNCProxy)
+        throws(ProxmoxError) -> VNCWebSocketStream {
+        let request = try vncWebSocketRequest(node: node, vmid: vmid, proxy: proxy)
+        let task = session.webSocketTask(with: request)
+        return VNCWebSocketStream(
+            transport: URLSessionWebSocketTransport(task: task,
+                                                    maxMessageBytes: VNCWebSocketStream.defaultMaxMessageBytes)
+        )
+    }
+
+    /// The host component for a `URLComponents`/`URL` (IPv6 literals keep their brackets,
+    /// which `URLComponents.host` requires; `TrustDelegate` strips them for the TLS
+    /// hostname policy instead).
+    static func urlHost(_ host: String) -> String {
+        if host.hasPrefix("[") { return host }
+        return host.contains(":") ? "[\(host)]" : host
+    }
+
+    /// Percent-encodes a value the way `encodeURIComponent` does for the query string.
+    static func percentEncodeVNCQueryValue(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    }
+
+    static let maxVNCSecretBytes = 4096
+    static let maxVNCCertificateBytes = 64 * 1024
+    static let maxVNCUserBytes = 256
+
     // MARK: Transport
 
     private func segment(_ text: String) throws(ProxmoxError) -> String {
@@ -279,7 +387,7 @@ public final class ProxmoxClient: Sendable {
                          allowsNullData: Bool = false) async throws(ProxmoxError) -> Any {
         var components = URLComponents()
         components.scheme = "https"
-        components.host = server.host.hasPrefix("[") ? String(server.host.dropFirst().dropLast()) : server.host
+        components.host = Self.urlHost(server.host)
         components.port = server.port
         components.path = "/api2/json/" + path
         if !query.isEmpty { components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) } }
@@ -362,7 +470,7 @@ public final class ProxmoxClient: Sendable {
 }
 
 /// Server-trust evaluation for the API connection.
-final class TrustDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {  // immutable + Mutex
+final class TrustDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate, @unchecked Sendable {  // immutable + Mutex
     private let host: String
     private let anchors: [SecCertificate]
     private let pinnedSHA256: String?
@@ -381,6 +489,22 @@ final class TrustDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {  
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
         async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        evaluate(challenge)
+    }
+
+    /// Task-level server-trust callback.
+    ///
+    /// `URLSessionWebSocketTask` upgrades are validated through the task delegate on some
+    /// Foundation versions; both entry points run the exact same evaluation, so the VNC
+    /// WebSocket can never get a weaker trust decision than a REST request.
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didReceive challenge: URLAuthenticationChallenge)
+        async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        evaluate(challenge)
+    }
+
+    private func evaluate(_ challenge: URLAuthenticationChallenge)
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else {
             return (.performDefaultHandling, nil)

@@ -24,6 +24,7 @@ La app ya tiene una integración bastante completa, no solo “abrir el `.vv`”
 | CA del clúster | Se aprende del `.vv` generado por la API (no de un archivo descargado) |
 | Reconexión | Pide un ticket nuevo a la API y reabre la sesión en la misma ventana |
 | Consola manual | Sigue aceptando un `.vv` descargado desde la UI web |
+| Consola VNC nativa | `POST /nodes/{node}/qemu/{vmid}/vncproxy` (`websocket=1`) + `wss://…/vncwebsocket?port=…&vncticket=…`, con el mismo token y la misma confianza TLS que la API |
 
 Archivos principales:
 

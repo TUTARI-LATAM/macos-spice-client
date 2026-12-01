@@ -90,7 +90,7 @@ struct ProxmoxPreparationAPITests {
                                             values: ["spice_enhancements": "foldersharing=1"],
                                             digest: "abc123")
             Issue.record("Expected a forbidden configuration write to throw")
-        } catch let error as ProxmoxError {
+        } catch let error {
             #expect(error == .configWriteForbidden("Permission check failed (VM.Config.Options)"))
             let description = try #require(error.errorDescription)
             #expect(description.contains("VM.Config.Options"))

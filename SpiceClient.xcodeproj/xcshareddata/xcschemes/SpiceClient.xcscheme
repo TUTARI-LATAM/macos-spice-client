@@ -156,6 +156,26 @@
                ReferencedContainer = "container:Packages/SpiceKit">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "WebDAVTests"
+               BuildableName = "WebDAVTests"
+               BlueprintName = "WebDAVTests"
+               ReferencedContainer = "container:Packages/SpiceKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "VNCTests"
+               BuildableName = "VNCTests"
+               BlueprintName = "VNCTests"
+               ReferencedContainer = "container:Packages/SpiceKit">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

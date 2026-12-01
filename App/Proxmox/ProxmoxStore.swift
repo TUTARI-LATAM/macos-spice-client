@@ -16,6 +16,12 @@ final class ProxmoxStore {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var learnedCAs: [String: String] = [:]
+    /// Best-effort display type per server+VM, used only to say which console is
+    /// recommended. Fetched lazily by the VM list; failures are silently absent.
+    private var displayCache: [String: ProxmoxDisplay] = [:]
+    /// When each display lookup was last attempted, so a VM whose config cannot be read is
+    /// not re-queried on every 10-second list refresh (retried after 5 minutes).
+    @ObservationIgnored private var displayLastAttempt: [String: Date] = [:]
     @ObservationIgnored private let log = Logger(subsystem: "com.pawelwiecaszek.spiceclient", category: "proxmox")
 
     private enum Keys {
@@ -95,6 +101,7 @@ final class ProxmoxStore {
         if config == nil {
             log.debug("could not read the VM configuration; opening the console without config warnings")
         }
+        if let config { rememberDisplay(config.display, for: vm, on: server) }
         if !vm.isRunning {
             let wake: ProxmoxPowerAction = vm.isPaused ? .resume : .start
             try await client.perform(wake, node: vm.node, vmid: vm.vmid)
@@ -140,6 +147,112 @@ final class ProxmoxStore {
             try await Task.sleep(for: .seconds(1))
         }
         throw ProxmoxError.http(status: 0, message: String(localized: "the VM didn’t start within a minute"))
+    }
+
+    // MARK: Native VNC console
+
+    /// Opens the native VNC console for a VM: ensures it is running, reads its
+    /// configuration for non-blocking warnings, then creates the console window.
+    ///
+    /// The SPICE-specific warnings do not apply to VNC (no audio/USB/smartcard/folder
+    /// sharing and no spice-vdagent clipboard), so only disc-image hints are returned.
+    /// The websocket ticket is fetched later by ``ProxmoxVNCConsoleConnector`` when the
+    /// window actually connects — VNC tickets expire quickly and must be fresh.
+    func openVNCConsole(vm: ProxmoxVM, on server: ProxmoxServer) async throws -> [ProxmoxConfigWarning] {
+        let client = try client(for: server)
+        let config = try? await client.vmConfig(node: vm.node, vmid: vm.vmid)
+        if config == nil {
+            log.debug("could not read the VM configuration; opening the VNC console without config warnings")
+        }
+        if let config { rememberDisplay(config.display, for: vm, on: server) }
+        if !vm.isRunning {
+            let wake: ProxmoxPowerAction = vm.isPaused ? .resume : .start
+            try await client.perform(wake, node: vm.node, vmid: vm.vmid)
+            try await waitUntilRunning(client, node: vm.node, vmid: vm.vmid)
+        }
+        let connector = ProxmoxVNCConsoleConnector(store: self, vm: vm, server: server)
+        let model = VNCConsoleModel(connector: connector, settings: .shared)
+        VNCWindowManager.shared.open(model: model)
+        return config.map(Self.vncWarnings(for:)) ?? []
+    }
+
+    /// Display warnings that still make sense for a VNC console.
+    static func vncWarnings(for config: ProxmoxVMConfig) -> [ProxmoxConfigWarning] {
+        ProxmoxConfigWarning.warnings(for: config).filter { warning in
+            switch warning {
+            case .discImageIsDMG, .discImageFormatUnsupported, .discImageMayNotMatchGuestOS:
+                true
+            case .guestAgentDisabled, .folderSharingDisabled, .displayIsNotSPICE:
+                false
+            }
+        }
+    }
+
+    /// Known display type for a VM, when the VM list was able to read its config.
+    func display(for vm: ProxmoxVM, on server: ProxmoxServer) -> ProxmoxDisplay? {
+        displayCache[Self.displayKey(vm, server)]
+    }
+
+    /// Reads display types for VMs whose config hasn't been read yet, at most 6 in flight.
+    /// Best effort: a VM whose config cannot be read (permissions, stopped QEMU) simply has
+    /// no recommendation. Only missing entries are fetched, so the list's periodic refresh
+    /// does not issue repeated API calls.
+    func loadDisplayTypes(for vms: [ProxmoxVM], on server: ProxmoxServer) async {
+        guard let client = try? client(for: server) else { return }
+        let now = Date()
+        let missing = vms.filter { vm in
+            let key = Self.displayKey(vm, server)
+            guard displayCache[key] == nil else { return false }
+            guard let last = displayLastAttempt[key] else { return true }
+            return now.timeIntervalSince(last) > 300
+        }
+        guard !missing.isEmpty else { return }
+        for vm in missing {
+            displayLastAttempt[Self.displayKey(vm, server)] = now
+        }
+        let fetched = await Self.fetchDisplayTypes(client: client, vms: missing)
+        for (key, display) in fetched {
+            displayCache[key] = display
+        }
+    }
+
+    /// Fetches display types off the main actor; returns keys in the same form as the cache.
+    nonisolated private static func fetchDisplayTypes(client: ProxmoxClient,
+                                                      vms: [ProxmoxVM]) async -> [String: ProxmoxDisplay] {
+        var result: [String: ProxmoxDisplay] = [:]
+        let batchSize = 6
+        for start in stride(from: 0, to: vms.count, by: batchSize) {
+            let batch = Array(vms[start..<min(start + batchSize, vms.count)])
+            let partial = await withTaskGroup(of: (String, ProxmoxDisplay?).self) { group in
+                for vm in batch {
+                    let key = vmKey(vm)
+                    group.addTask {
+                        let config = try? await client.vmConfig(node: vm.node, vmid: vm.vmid)
+                        return (key, config?.display)
+                    }
+                }
+                var values: [String: ProxmoxDisplay] = [:]
+                for await (key, display) in group {
+                    if let display { values[key] = display }
+                }
+                return values
+            }
+            result.merge(partial) { current, _ in current }
+        }
+        return result
+    }
+
+    private func rememberDisplay(_ display: ProxmoxDisplay, for vm: ProxmoxVM,
+                                 on server: ProxmoxServer) {
+        displayCache[Self.displayKey(vm, server)] = display
+    }
+
+    private static func displayKey(_ vm: ProxmoxVM, _ server: ProxmoxServer) -> String {
+        server.id.uuidString + "/" + vmKey(vm)
+    }
+
+    nonisolated private static func vmKey(_ vm: ProxmoxVM) -> String {
+        "\(vm.node)/\(vm.vmid)"
     }
 
     // MARK: Folder-sharing preparation
