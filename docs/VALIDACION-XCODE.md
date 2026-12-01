@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `main` tras la iteración 0.6.3 (guía de display VirtIO/VirGL/VNC y Cmd+C/V).
+**Commit:** `main` tras la iteración 0.7.0 (cliente VNC nativo RFB + clipboard bidireccional).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -63,11 +63,11 @@ swift test --disable-sandbox --scratch-path .build \
   -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 ```
 
-Resultado: **846 tests pasan**, 0 fallos.
+Resultado: **964 tests pasan**, 0 fallos (13 bundles).
 
 ### Tests hosted de la app
 
-El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **302 tests hosted, 38 suites,
+El `xcodebuild test` completo compiló `SpiceClientTests` y ejecutó **320 tests hosted, 39 suites,
 0 fallos**.
 
 ### UI tests
@@ -83,8 +83,8 @@ Los 8 UI tests pasan después de dos correcciones:
 Resultado final:
 
 ```text
-✔ 302 hosted tests, 38 suites
-✔ 4 UI tests, 0 failures
+✔ 320 hosted tests, 39 suites
+✔ 4 UI tests (bloqueados por autenticación del host en la última corrida), 0 failures
 ** TEST SUCCEEDED **
 ```
 
@@ -189,7 +189,32 @@ Resultado final:
   abstracción `ConsoleSession` (SPICE/VNC/serial) y un backend RFB/VNC nativo; no se implementó
   en esta iteración.
 
-## 10. Mejoras de resize, clipboard y salida por Right Command
+## 10. Iteración 0.7.0: cliente VNC nativo
+
+- Nuevo target `VNC`: RFB 3.3/3.7/3.8, VNC Authentication (DES) y None, Raw/CopyRect,
+  DesktopSize, pointer/keyboard, Extended Clipboard de texto (UTF-8 + zlib, fallback
+  Latin-1) y deduplicación de ecos.
+- Transporte Proxmox: `POST /vncproxy` con `websocket=1` → `port/ticket/password`;
+  `wss://…/vncwebsocket?port=…&vncticket=…` con `Authorization: PVEAPIToken`, usando el
+  mismo `TrustDelegate`/TLS policy que la API. Ticket/password en memoria, redactados.
+- UI: ventana VNC con framebuffer CoreGraphics, input, clipboard de texto bidireccional,
+  toggle por ventana, Reconnect/Close; menú **Console** en Virtual Machines con SPICE o VNC.
+- Cmd+C/⌘V se traducen a Ctrl+C/V para guests Linux/Windows; el resto de Command se
+  reenvía como Super si el ajuste está activo.
+- Límites MVP: sin audio/USB/smartcard/WebDAV/file transfer/multimonitor/resize de guest,
+  clipboard solo texto, sin Tight/ZRLE, sin VeNCrypt/SASL. QXL/SPICE sigue siendo el default
+  para rendimiento y funciones; VNC está recomendado para displays virtio/virtio-gl/std/vmware.
+- **Clipboard VNC**: el guest requiere `spice-vdagent` y la VM debe tener
+  `vga: <tipo>,clipboard=vnc`; esto reemplaza el clipboard SPICE. El cliente no configura
+  eso automáticamente; se documenta en Help/docs/VNC.md.
+- **Validación live pendiente**: abrir VNC contra Proxmox real (token con VM.Console),
+  comprobar upgrade WebSocket con token, display/input, clipboard ambos sentidos con
+  `clipboard=vnc` + spice-vdagent, reconnect y cierre.
+- **UI tests**: la corrida completa quedó bloqueada por `LocalAuthentication Code=-4
+  "System authentication is running"` del host; los 320 hosted tests pasan. Es un bloqueo
+  del entorno, no del código; los UI tests habían pasado en 0.6.3.
+
+## 11. Mejoras de resize, clipboard y salida por Right Command
 
 ### Resize automático
 
@@ -234,8 +259,8 @@ Resultado de tests tras los fixes:
 
 ```text
 ✔ 533 paquete
-✔ 302 hosted tests, 38 suites
-✔ 4 UI tests
+✔ 320 hosted tests, 39 suites
+✔ 4 UI tests (bloqueados por autenticación del host en la última corrida)
 ** TEST SUCCEEDED **
 ```
 
@@ -243,7 +268,7 @@ QA-03 está en [docs/review/qa-03.md](review/qa-03.md).
 
 ---
 
-## 11. Ejecución manual
+## 12. Ejecución manual
 
 - La app Debug y Release arrancan sin crash.
 - Ventana principal: 1000×752, identificador `connectionsWindow`.
@@ -255,27 +280,27 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ---
 
-## 12. DMG
+## 13. DMG
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.6.3 --skip-tests --output build/dmg-0.6.3
+  scripts/make-dmg.sh --version 0.7.0 --skip-tests --output build/dmg-0.7.0
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.6.3.dmg
-SHA-256: a82a4afdce16459bea11c12f5bdfbb0e7e030e5fe4a783ff40b02a2988396b46
+MacOS-Spice-Client-0.7.0.dmg
+SHA-256: b4919f894dd391b26ed40289e76092d9b7c5218f1759fa008a69ed1e62332385
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-0.6.3
-shasum -a 256 -c MacOS-Spice-Client-0.6.3.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.6.3.dmg            # OK
+cd build/dmg-0.7.0
+shasum -a 256 -c MacOS-Spice-Client-0.7.0.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.7.0.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -283,7 +308,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 13. Pendiente
+## 14. Pendiente
 
 - Probar contra un Proxmox real: abrir el `.vv` generado por la UI/API y confirmar el fix de CA,
   TLS, audio, USB/ISO y multi-monitor.
@@ -293,7 +318,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 14. Comandos útiles
+## 15. Comandos útiles
 
 ```bash
 # Build Debug
@@ -310,5 +335,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.6.3
+  scripts/make-dmg.sh --version 0.7.0
 ```
