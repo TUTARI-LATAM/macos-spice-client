@@ -11,10 +11,10 @@ protocol are separate choices.
 | Display in Proxmox | Config value | Remote protocol used by Proxmox | Clipboard / Cmd+C/V with this client | USB, audio, multi-monitor, dynamic resize | Best use |
 |---|---|---|---|---|---|
 | **SPICE** | `qxl`, `qxl2`…`qxl4` | **SPICE** (QXL paravirtual display) | **Yes** via `spice-vdagent`; ⌘C/⌘V→Ctrl mapping supported | Yes (channels/guest tools permitting) | **Default for remote management** |
-| **VirtIO-GPU** | `virtio` | Usually **VNC** for the Proxmox web console; some QEMU/Proxmox builds can expose SPICE as well — test on your version | **Native VNC console** (VNC recommended): ⌘C/⌘V→Ctrl mapping supported; text clipboard needs a guest VNC clipboard agent | VNC: no audio/USB/smartcard/folder sharing/resize; SPICE: as above if available | Guest 2D performance / modern Linux driver experiments |
+| **VirtIO-GPU** | `virtio` | Usually **VNC** for the Proxmox web console; some QEMU/Proxmox builds can expose SPICE as well — test on your version | **Native VNC console** (VNC recommended): ⌘C/⌘V→Ctrl mapping supported; text clipboard needs Proxmox `clipboard=vnc` + spice-vdagent | VNC: no audio/USB/smartcard/folder sharing/resize; SPICE: as above if available | Guest 2D performance / modern Linux driver experiments |
 | **VirtIO-GPU + 3D (VirGL)** | `virtio-gl` | Usually VNC; 3D is rendered **inside the guest/host**, not streamed as 3D | **Native VNC console** (VNC recommended), same limits as VirtIO-GPU | VNC: no audio/USB/smartcard/folder sharing/resize; 3D is not carried by the console | Guest 3D workloads with local display or a separate streaming stack |
-| **VMware compatible** | `vmware` | VNC | **Native VNC console** (VNC recommended); text clipboard needs the guest VNC clipboard agent | No audio/USB/smartcard/resize | Legacy guest compatibility only; not a performance win |
-| **Standard VGA** | `std` | VNC | **Native VNC console** (VNC recommended); text clipboard needs the guest VNC clipboard agent | No audio/USB/smartcard/resize | Compatibility fallback |
+| **VMware compatible** | `vmware` | VNC | **Native VNC console** (VNC recommended); text clipboard needs `clipboard=vnc` + spice-vdagent | No audio/USB/smartcard/resize | Legacy guest compatibility only; not a performance win |
+| **Standard VGA** | `std` | VNC | **Native VNC console** (VNC recommended); text clipboard needs `clipboard=vnc` + spice-vdagent | No audio/USB/smartcard/resize | Compatibility fallback |
 | **Serial terminal** | `serial0`…`serial3` | Web serial console | No | No | Text-only/headless installs |
 
 **QXL/SPICE remains the right default** for a remote-management product: it is
@@ -73,9 +73,10 @@ qm start 100
 
 Do not add `clipboard=vnc` while testing SPICE; that replaces the SPICE
 clipboard with the VNC clipboard. For the native VNC console, `vga: <type>,clipboard=vnc`
-is the Proxmox side of the VNC clipboard; the guest needs an agent that speaks
-the VNC Extended Clipboard protocol (recent `qemu-vdagent` builds), not
-`spice-vdagent`. Without it, VNC keyboard/mouse/display work but clipboard does not.
+is the Proxmox side of the VNC clipboard: QEMU's qemu-vdagent implementation
+replaces the SPICE clipboard for that VM, and the guest still needs the SPICE
+guest tools / `spice-vdagent`. Without them, VNC keyboard/mouse/display work but
+clipboard does not.
 
 ## Cmd+C / Cmd+V by display choice
 
@@ -86,9 +87,9 @@ the VNC Extended Clipboard protocol (recent `qemu-vdagent` builds), not
 - **VirtIO-GPU with SPICE:** same as above if SPICE is actually offered.
 - **VirtIO-GPU/VirGL with VNC:** open **Console → Open VNC Console** in the app.
   ⌘C/⌘V are sent as the guest's Ctrl chords in the VNC window too. Text clipboard
-  between Mac and guest additionally needs a guest agent that speaks the VNC
-  (Extended Clipboard) protocol, e.g. `qemu-vdagent`/`clipboard=vnc`; see
-  [VNC.md](VNC.md). Audio, USB, smartcard and folder sharing are not available
+  between Mac and guest additionally needs Proxmox `vga: <type>,clipboard=vnc`
+  (QEMU's qemu-vdagent) and the SPICE guest tools / `spice-vdagent` in the guest;
+  see [VNC.md](VNC.md). Audio, USB, smartcard and folder sharing are not available
   over VNC.
 - **VMware compatible / std / Cirrus:** same VNC path and limits.
 
@@ -140,8 +141,8 @@ The app now has a native RFB/VNC console wired into the Virtual Machines window
 
 **Limits:** no audio, USB, smartcard, folder sharing, file transfer, image
 clipboard or guest resize over VNC; one framebuffer/one window (no multi-monitor);
-text clipboard requires a guest VNC clipboard agent (`qemu-vdagent` with
-`clipboard=vnc`), not `spice-vdagent`; only Raw/CopyRect encodings are requested;
+text clipboard requires Proxmox `clipboard=vnc` (QEMU qemu-vdagent) and
+`spice-vdagent` in the guest; only Raw/CopyRect encodings are requested;
 no TLS-in-RFB (TLS is the `wss` transport). QXL/SPICE remains the default for a
 SPICE-capable VM; VNC is recommended for `virtio`, `virtio-gl`, `std`, `cirrus`
 and `vmware` displays.

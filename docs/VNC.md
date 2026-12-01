@@ -100,19 +100,22 @@ stops clipboard polling; it never shuts down or changes the guest.
   specifies. ⌘Q/⌘W/⌘H/⌘Tab/⌘Space and the Help shortcut stay local; other Command chords
   are forwarded as Super when **Send Command to the guest** is enabled.
 - **⌘C/⌘V/⌘X** become the guest's **Ctrl+C/V/X** (the Command chord is never sent). This
-  matches the SPICE path and needs no guest setup beyond the VNC clipboard agent below.
+  matches the SPICE path and needs no guest setup beyond the VNC clipboard prerequisites below.
 - **Clipboard:** text only, both directions. The Mac pasteboard is read only while the VNC
   window is key and sharing is on (polled about every 500 ms), and guest text is written
   only while the window is key. Echo loops are suppressed on both sides. The per-window
   toggle starts from **Settings › General › Share the clipboard**, and turning it off stops
   reading/writing immediately. Images, files and rich text are not part of this MVP.
-- **Guest requirement for the VNC clipboard:** QEMU's VNC clipboard (Extended Clipboard)
-  needs a guest agent that implements it — `qemu-vdagent` / the `vdagent-vnc` virtio-serial
-  port in recent QEMU, or the QEMU guest-agent's clipboard support depending on the build.
-  `spice-vdagent` alone does **not** provide the VNC clipboard. For QEMU/Proxmox the VNC
-  clipboard is usually exposed as `clipboard=vnc` on the VGA device plus a guest agent that
-  speaks it; without it, VNC keyboard/mouse/display still work but clipboard does not.
-  This is a server/guest limitation, not an app setting.
+- **Proxmox/guest requirement for the VNC clipboard:** in Proxmox, enable the VNC
+  clipboard for the VM with `vga: <display>,clipboard=vnc`
+  (`qm set <vmid> -vga <display>,clipboard=vnc`). Proxmox then runs QEMU's
+  `qemu-vdagent` implementation and replaces the SPICE clipboard with the VNC one; the
+  guest still needs the **SPICE guest tools / `spice-vdagent`**, exactly as for the web
+  noVNC clipboard. Without `clipboard=vnc` (or without the guest agent) VNC
+  keyboard/mouse/display still work, but clipboard does not. Because `clipboard=vnc`
+  replaces the SPICE clipboard, do not enable it if you also need the SPICE clipboard in
+  the same VM (Proxmox cannot use the same virtio-serial port twice). This is a
+  server/guest prerequisite, not an app setting.
 - **Text-only:** the RFB Extended Clipboard text format is used; no images/RTF/HTML.
 
 ## What VNC does not provide here
@@ -141,7 +144,9 @@ xcodebuild -project ../SpiceClient.xcodeproj -scheme SpiceClient \
 Manual acceptance against a real deployment:
 
 1. Prepare a VM whose display is VNC-backed (for example `vga: virtio` or `vga: std`) with
-   a Linux/Windows guest. Enable the guest VNC clipboard agent if you want clipboard.
+   a Linux/Windows guest. For clipboard, set `vga: <display>,clipboard=vnc` and install
+   `spice-vdagent` (SPICE guest tools) in the guest; note this replaces the SPICE
+   clipboard for that VM.
 2. Give the API token VM.Audit, VM.PowerMgmt and VM.Console.
 3. In **Virtual Machines**, open the row's display menu → **Open VNC Console**. The window
    should show the guest; the toolbar shows `host:8006 · VNC <vmid>`.
@@ -168,3 +173,9 @@ Manual acceptance against a real deployment:
   buffered bytes (64 MiB).
 - Closing the window closes the session and stops pasteboard polling. The app never
   monitors the pasteboard in the background.
+
+## References
+
+- [Proxmox VE QEMU/KVM: display and VNC clipboard](https://pve.proxmox.com/pve-docs/chapter-qm.html#qm_virtual_machines_settings)
+- [Proxmox VE SPICE wiki](https://pve.proxmox.com/wiki/SPICE)
+- RFB protocol specification (VNC), [Extended Clipboard pseudo-encoding](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst)

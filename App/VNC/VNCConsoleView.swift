@@ -59,7 +59,7 @@ struct VNCConsoleView: View {
             Toggle("Share Clipboard (text only)", isOn: $model.clipboardEnabled)
             Text("Status: \(model.clipboardState.title)")
             Divider()
-            Text("VNC clipboard needs a guest VNC agent (qemu-vdagent). While this window is active, the virtual machine can read your Mac clipboard. Images are not shared.")
+            Text("VNC clipboard needs Proxmox vga: <display>,clipboard=vnc and spice-vdagent in the guest. While this window is active, the virtual machine can read your Mac clipboard. Images are not shared.")
                 .font(.caption)
         } label: {
             Label("Clipboard", systemImage: model.clipboardState.symbol)

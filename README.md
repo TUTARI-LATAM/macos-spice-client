@@ -26,7 +26,8 @@ fully sandboxed.
 - **Native VNC console** for every VM from the row's display menu, with SPICE or VNC marked
   as recommended from the VM's display adapter (VNC for VirtIO-GPU/VirGL, standard VGA,
   Cirrus and VMware-compatible displays; SPICE for QXL, with VNC still available as a
-  fallback). The VNC window has its own clipboard toggle, Reconnect and Close.
+  fallback). The VNC window has its own clipboard toggle, Reconnect and Close; VNC text
+  clipboard needs Proxmox `vga: <display>,clipboard=vnc` plus `spice-vdagent` in the guest.
 - **Power menu** in every Proxmox session window.
 - **Prepare a VM for folder sharing** with one button in Virtual Machines: the app writes
   the Proxmox configuration (Spice Enhancements folder sharing, QXL/SPICE display, guest
