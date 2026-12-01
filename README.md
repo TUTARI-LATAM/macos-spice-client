@@ -141,8 +141,8 @@ The protocol library builds and tests on its own: `cd Packages/SpiceKit && swift
 warnings and code-signature problems, and writes a compressed DMG plus its SHA-256:
 
 ```bash
-scripts/make-dmg.sh --version 0.6.2
-# build/MacOS-Spice-Client-0.6.2.dmg (+ .sha256)
+scripts/make-dmg.sh --version 0.6.3
+# build/MacOS-Spice-Client-0.6.3.dmg (+ .sha256)
 ```
 
 Use `--archs arm64` for a quicker local build, or `--app path/to/App.app` to package an app that
@@ -275,6 +275,7 @@ the folder again after restarting. No login item or background service is instal
 
 - [Comparison with upstream SPICE and feature gaps](docs/COMPARACION-SPICE.md)
 - [WebDAV folder sharing: usage and acceptance](docs/FOLDER_SHARING.md)
+- [Proxmox display types, performance and Cmd+C/V](docs/DISPLAY-OPTIONS.md)
 - [WebDAV folder sharing design and security model](docs/review/05-webdav.md)
 - [Proxmox VE integration notes](docs/PROXMOX.md)
 - [Building and releasing DMGs](docs/DMG.md)

@@ -1,7 +1,7 @@
 # Validación con Xcode (2026-11-28)
 
 **Máquina:** macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Swift 6.4.2.  
-**Commit:** `main` tras la iteración 0.6.2 (Cmd+C/V live, aclaraciones QEMU/clipboard, ayuda de latencia).
+**Commit:** `main` tras la iteración 0.6.3 (guía de display VirtIO/VirGL/VNC y Cmd+C/V).
 **Estado:** build, tests de paquete, tests hosted, 8/8 UI tests y DMG universal verificados. La
 app abre y procesa un `.vv`; falta la prueba contra un Proxmox real.
 
@@ -174,7 +174,22 @@ Resultado final:
 - **No hubo cambios en el pipeline de display entre 0.5.0 y 0.6.2**: el retraso debe
   compararse con un display QXL recién aplicado, red/RTT, Retina/resolución y carga del guest.
 
-## 9. Mejoras de resize, clipboard y salida por Right Command
+## 9. Iteración 0.6.3: tipos de display y rendimiento
+
+- Nuevo documento [DISPLAY-OPTIONS.md](DISPLAY-OPTIONS.md) y sección de Help **Display
+  types and performance**.
+- Matriz: QXL/SPICE sigue siendo el default remoto (clipboard/USB/audio/smartcard/multimonitor);
+  VirtIO-GPU y VirGL son GPUs del guest; la consola web suele usar VNC y VirGL no transmite 3D.
+  VMware compatible/std también son VNC.
+- Cmd+C/V: funciona con QXL/SPICE + `spice-vdagent` y el toggle live; no hay cliente VNC nativo
+  todavía, así que VirtIO/VNC no tiene Cmd+C/V nativo en esta app.
+- Se documenta un experimento seguro `vga: virtio` + SPICE con rollback a qxl, y checklist de
+  latencia (spice-vdagent, Retina/resolución, videostreaming, RTT, memoria QXL).
+- **No se cambió el pipeline de display.** El siguiente paso arquitectónico propuesto es una
+  abstracción `ConsoleSession` (SPICE/VNC/serial) y un backend RFB/VNC nativo; no se implementó
+  en esta iteración.
+
+## 10. Mejoras de resize, clipboard y salida por Right Command
 
 ### Resize automático
 
@@ -228,7 +243,7 @@ QA-03 está en [docs/review/qa-03.md](review/qa-03.md).
 
 ---
 
-## 10. Ejecución manual
+## 11. Ejecución manual
 
 - La app Debug y Release arrancan sin crash.
 - Ventana principal: 1000×752, identificador `connectionsWindow`.
@@ -240,27 +255,27 @@ No pude tomar screenshot: `screencapture` no tiene permiso de captura en este en
 
 ---
 
-## 11. DMG
+## 12. DMG
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.6.2 --skip-tests --output build/dmg-0.6.2
+  scripts/make-dmg.sh --version 0.6.3 --skip-tests --output build/dmg-0.6.3
 ```
 
 Resultado:
 
 ```text
-MacOS-Spice-Client-0.6.2.dmg
-SHA-256: 1d8ea93ac8800843eaa9bc2f144c1c55b75b8aa06e9ffcd087b55df1b0f192d3
+MacOS-Spice-Client-0.6.3.dmg
+SHA-256: a82a4afdce16459bea11c12f5bdfbb0e7e030e5fe4a783ff40b02a2988396b46
 archs: x86_64 arm64
 ```
 
 Verificado:
 
 ```bash
-cd build/dmg-0.6.2
-shasum -a 256 -c MacOS-Spice-Client-0.6.2.dmg.sha256   # OK
-hdiutil verify MacOS-Spice-Client-0.6.2.dmg            # OK
+cd build/dmg-0.6.3
+shasum -a 256 -c MacOS-Spice-Client-0.6.3.dmg.sha256   # OK
+hdiutil verify MacOS-Spice-Client-0.6.3.dmg            # OK
 ```
 
 El DMG contiene la app universal, ad-hoc firmada y un enlace a `/Applications`. No está
@@ -268,7 +283,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 12. Pendiente
+## 13. Pendiente
 
 - Probar contra un Proxmox real: abrir el `.vv` generado por la UI/API y confirmar el fix de CA,
   TLS, audio, USB/ISO y multi-monitor.
@@ -278,7 +293,7 @@ notarizado; el primer arranque desde descarga requerirá “Abrir igualmente”.
 
 ---
 
-## 13. Comandos útiles
+## 14. Comandos útiles
 
 ```bash
 # Build Debug
@@ -295,5 +310,5 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 # DMG universal
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  scripts/make-dmg.sh --version 0.6.2
+  scripts/make-dmg.sh --version 0.6.3
 ```
