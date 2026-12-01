@@ -16,6 +16,7 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [
         .library(name: "SpiceKit", targets: ["SpiceKit"]),
+        .library(name: "VNC", targets: ["VNC"]),
     ],
     targets: [
         // MARK: Pure modules (bytes in → values out)
@@ -26,6 +27,11 @@ let package = Package(
         // In-process HTTP/1.1 + WebDAV engine for the SPICE webdav port channel.
         // No listening socket: the channel feeds per-client byte streams in.
         .target(name: "WebDAV", swiftSettings: strictSettings),
+        // Native RFB 3.3/3.7/3.8 client core: handshake, framebuffer, input and the
+        // Extended Clipboard extension. Transport-agnostic (`VNCByteStream`); the app
+        // wires a WebSocket-backed stream to it. Foundation + CommonCrypto/Compression
+        // only, no AppKit.
+        .target(name: "VNC", swiftSettings: strictSettings),
 
         // MARK: I/O and state
         .target(name: "SpiceTransport", dependencies: ["SpiceWire"], swiftSettings: strictSettings),
@@ -68,6 +74,7 @@ let package = Package(
             name: "SpiceChannelsTests",
             dependencies: ["SpiceChannels", "SpiceWire", "SpiceCodecs", "SpiceTransport", "USBRedirWire", "SpiceAgent", "WebDAV"]
         ),
+        .testTarget(name: "VNCTests", dependencies: ["VNC"]),
     ],
     swiftLanguageModes: [.v6]
 )
